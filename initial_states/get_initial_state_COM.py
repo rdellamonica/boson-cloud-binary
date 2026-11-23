@@ -67,9 +67,13 @@ L_max = config["simulation"]["l_max"]
 
 Omega = np.sqrt(Mtot / R**3)
 
-# COM-frame distances.
-R1 = M2 / Mtot * R
-R2 = M1 / Mtot * R
+# Distances from the origin: the COM, or the primary itself with binary.frame = "primary"
+# (primary at the origin, companion at x = -R; a boosted primary is then at rest).
+if str(config["binary"].get("frame", "com")) == "primary":
+    R1, R2 = 0.0, R
+else:
+    R1 = M2 / Mtot * R
+    R2 = M1 / Mtot * R
 
 # Positions at orbital phase zero:
 # primary   -> +x

@@ -360,6 +360,11 @@ bool CrankNicolsonModes::load_checkpoint(int step_id)
         }
     }
 
+    // A COM-frame binary has R1 = qR/(1+q) > 0; the primary frame has R1 = 0.
+    if (!isolated_black_hole && values[6] > 0.0 && primary_frame != (values[7] == 0.0))
+        throw std::runtime_error(std::string("The checkpoint was written in the ") +
+                                 (primary_frame ? "centre-of-mass" : "primary") +
+                                 " frame; resume with the same binary.frame");
     t_i = values[0];
     theta = values[1];
     phase = values[2];
@@ -465,6 +470,11 @@ void CrankNicolsonModes::reconstruct_state_from_diagnostics(int step_id)
         // R_orb.txt holds the hole's distance from the origin.
         R1 = R;
         R2 = 0.0;
+    }
+    else if (primary_frame)
+    {
+        R1 = 0.0;
+        R2 = R;
     }
     Omega = Omegas[last];
     p_bin = p_bins[last];

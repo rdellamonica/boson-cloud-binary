@@ -86,10 +86,22 @@ int main(int argc, char **argv)
     {
         // No companion: an isolated primary at rest where the initial state has it,
         // at distance q / (1 + q) * R from the origin on the +x axis.
-        solver.configure_isolated_black_hole(cfg.q / (1.0 + cfg.q) * cfg.R);
+        // In the primary frame the lone hole sits at the origin.
+        solver.configure_isolated_black_hole(cfg.frame == "primary" ? 0.0 : cfg.q / (1.0 + cfg.q) * cfg.R);
         std::cout << "Companion switched off (" << (cfg.q == 0.0 ? "q = 0" : "secondary_potential = false")
                   << "): the primary stays at rest at x = "
                   << solver.R1 << ", with no companion potential, sink, orbital motion or back-reaction.\n";
+    }
+
+    else if (cfg.frame == "primary")
+    {
+        solver.configure_primary_frame();
+        // mu a1 r: the fictitious potential grows linearly; compare it with the cloud's binding at r_ex and L.
+        const double field = cfg.mu * cfg.q / (cfg.R * cfg.R);
+        std::cout << "Primary-centred frame: primary at the origin, companion at R = " << cfg.R
+                  << "; fictitious free-fall field mu a1 = " << field << " (mu a1 r = " << field * cfg.r_ex
+                  << " at r_ex, " << field * cfg.L << " at L, vs alpha^2 mu / 2n^2 = "
+                  << 0.5 * cfg.mu * cfg.mu * cfg.mu / (cfg.n * cfg.n) << ")\n";
     }
 
     if (!resume)

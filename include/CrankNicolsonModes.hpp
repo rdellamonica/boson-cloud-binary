@@ -369,6 +369,23 @@ public:
     /// True after configure_isolated_black_hole(): no companion and no orbital motion.
     bool is_isolated_black_hole() const { return isolated_black_hole; }
 
+    /**
+     * @brief Put the origin on the primary instead of the centre of mass.
+     *
+     * Call before initialize(), on a fixed orbit (evolve_orbit = false). The
+     * primary sits at the origin (R1 = 0) and the companion at R2 = R, at
+     * angle theta + pi as before. The frame falls freely with the primary, so
+     * the fictitious uniform field mu a1.x, a1 = (companion weight) q M1 / R^2
+     * towards the companion, joins the companion's dipolar (L = 1) term: inside
+     * r < R the two cancel, outside the L = 1 profile is q/(1+q) (R/r^2 - r/R^2).
+     * The field follows the companion's ramp weight (s^2 by default, which is
+     * also the COM-frame primary's centripetal acceleration).
+     * @throws std::logic_error after initialize() or for an isolated hole.
+     */
+    void configure_primary_frame();
+    /// True after configure_primary_frame().
+    bool is_primary_frame() const { return primary_frame; }
+
     /// @name Operators
     /// @{
     SparseComplex H0;   ///< Free radial Hamiltonian, including the centrifugal term.
@@ -454,6 +471,7 @@ public:
 
 private:
     bool isolated_black_hole = false;
+    bool primary_frame = false;
     double ramp_periods;
     /// Initial orbital period. Startup schedules use it, never the evolving @c P.
     const double initial_period;

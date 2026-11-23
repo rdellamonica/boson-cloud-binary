@@ -75,8 +75,21 @@ void CrankNicolsonModes::configure_isolated_black_hole(double x)
     ramp_periods = 0.0;
 }
 
+void CrankNicolsonModes::configure_primary_frame()
+{
+    if (operator_ready)
+        throw std::logic_error("Configure the primary frame before initialize()");
+    if (isolated_black_hole)
+        throw std::logic_error("The primary frame needs a companion; an isolated hole already sits where it is put");
+    primary_frame = true;
+    R1 = 0.0;
+    R2 = R;
+}
+
 void CrankNicolsonModes::initialize()
 {
+    if (primary_frame && evolve_orbit)
+        throw std::invalid_argument("The primary frame holds the binary fixed: evolve_orbit must be false");
 
     if (dipole_absorption && !absorption)
         throw std::invalid_argument("dipole_absorption needs absorption");

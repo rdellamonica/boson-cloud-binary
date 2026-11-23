@@ -54,9 +54,11 @@ double CrankNicolsonModes::sg_ramp(double time) const
 
 void CrankNicolsonModes::build_self_gravity_tables()
 {
-    if (!isolated_black_hole || R1 != 0.0)
-        throw std::invalid_argument("Self-gravity is implemented for an isolated hole at the origin only "
-                                    "(binary.q = 0, or secondary_potential = false with the hole at x = 0)");
+    if (!((isolated_black_hole || primary_frame) && R1 == 0.0))
+        throw std::invalid_argument("Self-gravity needs the hole at the origin: binary.frame = \"primary\" "
+                                    "(fixed binary), binary.q = 0, or secondary_potential = false with the hole at x = 0");
+    if (primary_frame && evolve_orbit)
+        throw std::invalid_argument("Self-gravity in a binary needs a fixed orbit (evolve_orbit = false)");
     if (pruning_enabled())
         throw std::invalid_argument("Self-gravity needs every mode: the Auger partners hold a tiny share of the "
                                     "norm. Remove [pruning] or set enabled = false");

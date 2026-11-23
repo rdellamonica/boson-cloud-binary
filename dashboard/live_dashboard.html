@@ -2256,10 +2256,11 @@ function sliceSpec(sn, log, zDomain, note = '') {
   const q = sn.q, R = sn.R, th = sn.theta;
   // Binary positions (in the z = 0 plane) projected onto the slice plane.
   const plane = sn.plane || 'xy', proj = (x, y) => plane === 'xy' ? [x, y] : plane === 'zx' ? [x, 0] : [y, 0];
-  // Without a companion, R is the lone hole's distance from the origin.
-  const d1 = sn.alone ? R : q / (1 + q) * R;
+  // Without a companion, R is the lone hole's distance from the origin. In the
+  // primary frame (sn.primary) the primary is the origin and the companion sits at R.
+  const d1 = sn.alone ? R : sn.primary ? 0 : q / (1 + q) * R, d2 = sn.primary ? R : R / (1 + q);
   const p1 = proj(d1 * Math.cos(th), d1 * Math.sin(th));
-  const p2 = proj(R / (1 + q) * Math.cos(th + Math.PI), R / (1 + q) * Math.sin(th + Math.PI));
+  const p2 = proj(d2 * Math.cos(th + Math.PI), d2 * Math.sin(th + Math.PI));
   const [hAx, vAx] = { xy: ['x', 'y'], zx: ['x', 'z'], zy: ['y', 'z'] }[plane];
   return {
     z: sliceZ(sn, log), zDomain: zDomain || null, ramp: cmapRamp(state.cmap, state.cmapRev), extent: [sn.x[0], sn.x[sn.x.length - 1]],
@@ -3035,10 +3036,12 @@ function volOverlay(ov, vp, w, h, dpr) {
   const sn = vol.sn;
   if ($('volBinary').checked && sn && vol.data) {
     const q = sn.q, R = sn.R / vol.extent, th = sn.theta;
+    // Distances from the origin: the COM, or the primary itself in the primary frame.
+    const d1 = sn.primary ? 0 : q / (1 + q) * R, d2 = sn.primary ? R : R / (1 + q);
     if (!sn.alone) {
       ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.beginPath();
-      for (let k = 0; k <= 96; k++) {   // the companion's orbit about the centre of mass
-        const a = 2 * Math.PI * k / 96, p = P(R / (1 + q) * Math.cos(a), R / (1 + q) * Math.sin(a), 0);
+      for (let k = 0; k <= 96; k++) {   // the companion's orbit about the origin
+        const a = 2 * Math.PI * k / 96, p = P(d2 * Math.cos(a), d2 * Math.sin(a), 0);
         k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]);
       }
       ctx.stroke(); ctx.setLineDash([]);
@@ -3053,8 +3056,8 @@ function volOverlay(ov, vp, w, h, dpr) {
     };
     if (sn.alone) dot(R * Math.cos(th), R * Math.sin(th), true);   // R: the lone hole's distance from the origin
     else {
-      dot(q / (1 + q) * R * Math.cos(th), q / (1 + q) * R * Math.sin(th), true);
-      dot(R / (1 + q) * Math.cos(th + Math.PI), R / (1 + q) * Math.sin(th + Math.PI), false);
+      dot(d1 * Math.cos(th), d1 * Math.sin(th), true);
+      dot(d2 * Math.cos(th + Math.PI), d2 * Math.sin(th + Math.PI), false);
     }
   }
 }

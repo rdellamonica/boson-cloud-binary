@@ -89,10 +89,18 @@ a0 = 1.0 / mu ** 2
 if l_max < 2:
     sys.exit("l_max must be at least 2 to hold the 322 seed (mode (2, 2))")
 q, R = float(binary.get("q", 0.001)), float(binary.get("R", 50.0))
-if q / (1.0 + q) * R != 0.0:
-    sys.exit("The hole must sit at the origin (binary.q = 0, or secondary_potential = false with R1 = 0)")
-if bool(sim.get("secondary_potential", True)) and q > 0.0:
-    sys.exit("A companion is on: self-gravity runs need an isolated hole (binary.q = 0)")
+primary_frame = str(binary.get("frame", "com")) == "primary"
+companion = bool(sim.get("secondary_potential", True)) and q > 0.0
+if companion and not primary_frame:
+    sys.exit('A companion is on in the centre-of-mass frame: self-gravity in a binary needs binary.frame = "primary"')
+if not primary_frame and q / (1.0 + q) * R != 0.0:
+    sys.exit('The hole must sit at the origin (binary.q = 0, binary.frame = "primary", '
+             'or secondary_potential = false with R1 = 0)')
+if companion:
+    # The state is the isolated atom; the companion's tidal field is not in it.
+    if float(sim.get("ramp_periods", 0.0)) <= 0.0 or not bool(sim.get("ramp_secondary_potential", True)):
+        print("warning: the companion's field is on at full strength at t = 0, and this state does not include "
+              "it; use simulation.ramp_periods > 0 to switch it on adiabatically", file=sys.stderr)
 sg = config.get("self_gravity")
 if not isinstance(sg, dict) or not sg.get("enabled", True):
     print("warning: the config has no enabled [self_gravity] table; the run will not include self-gravity",

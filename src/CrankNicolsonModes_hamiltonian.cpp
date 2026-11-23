@@ -38,6 +38,12 @@ double CrankNicolsonModes::F2(double r, int l_star, int m_star)
         F += (m_star % 2 == 0 ? 1.0 : -1.0) * q / (1 + q) * pow(r, l_star) / pow(R2, l_star + 1);
     }
 
+    // Primary frame: the fictitious field of the primary's free fall, mu a1.x with
+    // a1 = q M1 / R^2 towards the companion, is the companion's interior L = 1 term
+    // with the opposite sign at every r (the ramp weight multiplies both alike).
+    if (primary_frame && l_star == 1)
+        F -= (m_star % 2 == 0 ? 1.0 : -1.0) * q / (1 + q) * r / (R2 * R2);
+
     return F;
 }
 

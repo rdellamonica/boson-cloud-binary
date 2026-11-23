@@ -125,7 +125,8 @@ if not args.unfiltered and n_max < 1:
 
 binary = config.get("binary", {})
 q, R = float(binary.get("q", 0.001)), float(binary.get("R", 50.0))
-R1 = q / (1.0 + q) * R
+# The primary sits at x = qR/(1+q) about the COM, or at the origin with binary.frame = "primary".
+R1 = 0.0 if str(binary.get("frame", "com")) == "primary" else q / (1.0 + q) * R
 secondary = bool(sim.get("secondary_potential", True)) and q > 0.0
 if not args.unfiltered:
     if R1 > 0.05 * r_c:

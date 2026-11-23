@@ -38,6 +38,7 @@ L = {L}
 [binary]
 q = {q}
 R = {R}
+{binary_extra}
 
 [atom]
 mu = {mu}
@@ -59,7 +60,7 @@ evolve_orbit = false
 
 
 def write_config(path, **kwargs):
-    values = dict(N=129, L=64.0, q=0.1, R=20.0, mu=0.4, n=1, l=0, m=0, l_max=2, r_ex=40.0, grid_extra="")
+    values = dict(N=129, L=64.0, q=0.1, R=20.0, mu=0.4, n=1, l=0, m=0, l_max=2, r_ex=40.0, grid_extra="", binary_extra="")
     values.update(kwargs)
     with open(path, "w") as f:
         f.write(CONFIG.format(**values))
@@ -304,6 +305,41 @@ def test_com_fast_primary(work):
             f"reconstructed density at x={x} is {abs(total)}, expected {expected}"
 
 
+def test_primary_frame(work):
+    # binary.frame = "primary": the primary's atom is the untranslated, unboosted 1s state at the origin,
+    # the companion's sits at x = -R; the Auger script accepts this binary and refuses the COM frame.
+    write_config(os.path.join(work, "config.toml"), N=257, L=80.0, mu=0.4, q=0.1, R=5.0,
+                 n=1, l=0, m=0, l_max=4, binary_extra='frame = "primary"')
+    run_script("get_initial_state_COM_fast.py",
+               ["--config", "config.toml", "--output", "p.bin", "--n-quad", "48", "--boost"], work)
+    run_script("get_initial_state_COM_fast.py",
+               ["--config", "config.toml", "--output", "s.bin", "--n-quad", "48", "--atom", "secondary"], work)
+    primary, _ = read_modesbin(os.path.join(work, "p.bin"))
+    secondary, _ = read_modesbin(os.path.join(work, "s.bin"))
+    for mode, profile in primary.items():
+        if mode != (0, 0):
+            assert np.abs(profile).max() < 1e-8, f"primary atom off the origin: mode {mode}"
+    # The companion's atom matches the COM-frame one at the same place: R2 = R / (1 + q) = 5 there.
+    write_config(os.path.join(work, "config.toml"), N=257, L=80.0, mu=0.4, q=0.1, R=5.5, n=1, l=0, m=0, l_max=4)
+    run_script("get_initial_state_COM_fast.py",
+               ["--config", "config.toml", "--output", "c.bin", "--n-quad", "48", "--atom", "secondary"], work)
+    com, _ = read_modesbin(os.path.join(work, "c.bin"))
+    for mode, profile in com.items():
+        assert np.abs(secondary[mode] - profile).max() < 1e-10, f"companion's atom differs in mode {mode}"
+
+    write_config(os.path.join(work, "config.toml"), N=401, L=200.0, mu=0.4, q=0.1, R=100.0, l_max=2,
+                 binary_extra='frame = "primary"')
+    with open(os.path.join(work, "config.toml"), "a") as f:
+        f.write("\n[self_gravity]\nrecoil = true\n")
+    run_script("get_initial_state_auger.py", ["--config", "config.toml", "--output", "a.bin", "--bare"], work)
+    text = open(os.path.join(work, "config.toml")).read().replace('frame = "primary"', "")
+    open(os.path.join(work, "config.toml"), "w").write(text)
+    done = subprocess.run([sys.executable, os.path.join(SCRIPTS, "get_initial_state_auger.py"), "--config",
+                           "config.toml", "--output", "b.bin", "--bare"], cwd=work, capture_output=True, text=True,
+                          env=script_env())
+    assert done.returncode != 0 and "frame" in done.stderr, "Auger script accepted a COM-frame binary"
+
+
 def test_com_fast_secondary_is_mirrored(work):
     values = write_config(os.path.join(work, "config.toml"), N=129, L=64.0, mu=0.4, q=1.0, R=20.0,
                           n=1, l=0, m=0, l_max=2)
@@ -366,7 +402,7 @@ def main():
     args = parser.parse_args()
 
     tests = [test_gaussian, test_gaussian_rejects_bad_sigma, test_seed, test_seed_bound, test_auger, test_com_fast_primary,
-             test_com_fast_secondary_is_mirrored]
+             test_com_fast_secondary_is_mirrored, test_primary_frame]
     failures = 0
     for test in tests:
         with tempfile.TemporaryDirectory() as work:

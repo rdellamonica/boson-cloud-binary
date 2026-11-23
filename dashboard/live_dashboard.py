@@ -355,7 +355,8 @@ def run_setup(cfg, text, r, n_modes):
         if gid == "binary":
             # R = 0 (a lone hole at the origin) has no orbit and no period.
             rows += [derived("Initial period P₀", P0, "M", "2π √(R³/(1+q))")] if P0 > 0 else []
-            rows += [derived("Primary offset from COM", q * R0 / (1 + q), "M", "qR/(1+q)")]
+            rows += ([derived("Primary offset from origin", 0.0, "M", "frame = primary")] if primary_frame(cfg)
+                     else [derived("Primary offset from COM", q * R0 / (1 + q), "M", "qR/(1+q)")])
         elif gid == "cloud":
             st = {"label": "Initial state (n, l, m)", "value": f"({n}, {l}, {m})", "unit": "", "hint": "",
                   "key": "atom.n, atom.l, atom.m",
@@ -410,11 +411,13 @@ def run_setup(cfg, text, r, n_modes):
          "tone": "on" if absorption else "off", "icon": "target"},
         {"text": f"(n, l, m) = ({n}, {l}, {m})", "tone": "plain", "icon": "atom"},
         {"text": f"μ = {mu:g}", "tone": "plain"},
-        *([{"text": f"BH at x = {q / (1 + q) * R0:.4g} M", "tone": "plain"}] if alone else [
+        *([{"text": f"BH at x = {lone_hole_x(cfg):.4g} M", "tone": "plain"}] if alone else [
             {"text": f"q = {q:g}", "tone": "plain"},
             {"text": f"R₀ = {R0:g} M", "tone": "plain"}]),
         {"text": f"l_max = {l_max}", "tone": "plain"},
     ]
+    if primary_frame(cfg) and not alone:
+        badges.insert(1, {"text": "Primary-centred frame", "tone": "accent", "icon": "orbit"})
     if self_gravity_on(cfg):
         sgc = cfg.get("self_gravity") or {}
         badges.insert(1, {"text": "Self-gravity" + (" · recoil" if sgc.get("recoil", True) else " · no recoil"),
@@ -426,7 +429,7 @@ def run_setup(cfg, text, r, n_modes):
         ["Hole", "M and χ evolve" if evolving else "static"] if alone else ["Orbit", "evolving" if evolving else "fixed"],
         ["Absorption", f"ε = {smear:g}" if absorption else "off"],
         ["Initial (n, l, m)", f"({n}, {l}, {m})"],
-        ["μ", f"{mu:g}"], ["BH at x", f"{q / (1 + q) * R0:.4g}"] if alone else ["q₀", f"{q:g}"], ["Modes", str(n_modes)],
+        ["μ", f"{mu:g}"], ["BH at x", f"{lone_hole_x(cfg):.4g}"] if alone else ["q₀", f"{q:g}"], ["Modes", str(n_modes)],
     ]
     if self_gravity_on(cfg):
         summary.insert(0, ["Self-gravity", "recoil" if (cfg.get("self_gravity") or {}).get("recoil", True) else "no recoil"])
@@ -671,6 +674,21 @@ def no_companion(cfg):
     except (TypeError, ValueError):
         massless = False
     return massless or not bool(sim.get("secondary_potential", True))
+
+
+def primary_frame(cfg):
+    """True for binary.frame = "primary": the origin sits on the primary (fixed orbit), the
+    companion at R, and a lone hole at the origin."""
+    return str((cfg.get("binary", {}) or {}).get("frame", "com")) == "primary"
+
+
+def lone_hole_x(cfg):
+    """Where the solver puts a lone hole: the binary primary's spot, or the origin in the primary frame."""
+    binary = cfg.get("binary", {}) or {}
+    if primary_frame(cfg):
+        return 0.0
+    q, R = float(binary.get("q", 0.001)), float(binary.get("R", 50.0))
+    return q / (1 + q) * R
 
 
 def self_gravity_on(cfg):
@@ -1292,21 +1310,22 @@ def snapshot_orbit(run, step):
             return tuple(float(run.tables[k].array()[row, 0]) for k in ("t", "R_orb", "theta_orb", "q"))
     R, q = float(cfg["binary"]["R"]), float(cfg["binary"]["q"])
     if no_companion(cfg):  # the lone primary sits where the binary would have it
-        return 0.0, q / (1 + q) * R, 0.0, 0.0
+        return 0.0, lone_hole_x(cfg), 0.0, 0.0
     return 0.0, R, 0.0, q
 
 
-def black_hole_position(center, R, theta, q, alone=False):
-    """Equatorial position of the primary (1) or the secondary (2) about the COM.
+def black_hole_position(center, R, theta, q, alone=False, primary=False):
+    """Equatorial position of the primary (1) or the secondary (2) about the origin: the COM, or the
+    primary itself with primary=True (binary.frame = "primary").
     Without a companion R_orb holds the primary's distance from the origin."""
     if alone and center == "primary":
         d, ang = R, theta
     elif alone:
         raise ValueError("This run has no companion")
     elif center == "primary":
-        d, ang = q / (1 + q) * R, theta
+        d, ang = (0.0 if primary else q / (1 + q) * R), theta
     elif center == "secondary":
-        d, ang = R / (1 + q) * 1.0, theta + math.pi
+        d, ang = (R if primary else R / (1 + q)), theta + math.pi
     else:
         raise ValueError(f"Unknown centre {center!r}")
     return np.array([d * math.cos(ang), d * math.sin(ang), 0.0])
@@ -1471,7 +1490,7 @@ def centred_modes(run, step, center):
     if hit is not None:
         return hit
     t, R, theta, q = snapshot_orbit(run, step)
-    pos = black_hole_position(center, R, theta, q, no_companion(run.config))
+    pos = black_hole_position(center, R, theta, q, no_companion(run.config), primary_frame(run.config))
     d, phase = float(np.hypot(pos[0], pos[1])), math.atan2(pos[1], pos[0])
     # The ball about the hole inside the extraction sphere, where M_c is measured.
     r_ex = min(float(run.config.get("simulation", {}).get("r_ex", 1000.0)), float(run.r[-1]))
@@ -1564,7 +1583,7 @@ def _snapshot_payload(run, step, r_plot, n_grid, mode_set, radiative, plane="xy"
         else:
             t_s, R_s, th_s, q_s = 0.0, cfg["binary"]["R"], 0.0, cfg["binary"]["q"]
             if no_companion(cfg):  # the lone primary sits where the binary would have it
-                R_s, q_s = q_s / (1 + q_s) * R_s, 0.0
+                R_s, q_s = lone_hole_x(cfg), 0.0
             norms0 = run.tables["norms"].array()[0] if run.tables["norms"].rows else None
 
     ir = pick(len(r), 2500)
@@ -1586,6 +1605,7 @@ def _snapshot_payload(run, step, r_plot, n_grid, mode_set, radiative, plane="xy"
 
     return {
         "step": step, "t": t_s, "R": R_s, "theta": th_s, "q": q_s, "alone": no_companion(cfg),
+        "primary": primary_frame(cfg),
         "r": clean(r[ir], 8), "radial_f32": f32_b64(radial), "reference": ref,
         "reference_label": f"initial |U_{n0}{l0}|² (pure state)",
         # Row-major float32, base64: a quarter of the JSON size and no parsing.

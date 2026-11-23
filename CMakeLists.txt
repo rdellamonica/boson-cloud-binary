@@ -138,6 +138,7 @@ if(BUILD_TESTING)
     add_solver_test(pruning LABELS physics)
     add_solver_test(radial_grid LABELS physics)
     add_solver_test(self_gravity LABELS physics)
+    add_solver_test(primary_frame LABELS physics)
 
     # Restart and command-line drivers
     add_solver_test(restart LABELS integration)

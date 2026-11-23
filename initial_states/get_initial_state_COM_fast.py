@@ -78,9 +78,13 @@ mu = float(config["atom"]["mu"])
 r0 = float(config["simulation"]["epsilon"])
 L_max = int(config["simulation"]["l_max"])
 
-# COM-frame distances
-R1 = M2/Mtot*R
-R2 = M1/Mtot*R
+# Distances from the origin: the COM, or the primary itself with binary.frame = "primary"
+# (primary at the origin, companion at x = -R; a boosted primary is then at rest).
+if str(config["binary"].get("frame", "com")) == "primary":
+    R1, R2 = 0.0, R
+else:
+    R1 = M2/Mtot*R
+    R2 = M1/Mtot*R
 
 # Primary: +x
 theta_1 = np.pi/2

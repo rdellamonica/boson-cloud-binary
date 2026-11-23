@@ -197,6 +197,11 @@ class RunData:
         sim, binary = self.config.get("simulation", {}), self.config.get("binary", {})
         return float(binary.get("q", 0.001)) == 0.0 or not sim.get("secondary_potential", True)
 
+    @property
+    def primary_frame(self):
+        """binary.frame = "primary": the origin sits on the primary, the companion at R."""
+        return str(self.config.get("binary", {}).get("frame", "com")) == "primary"
+
     def keys(self):
         return sorted(self.data)
 
@@ -479,7 +484,8 @@ def _load_snapshot(run, folder, steps, times, s, required=True):
     q0, R0 = float(cfg.get("q", 0.001)), float(cfg.get("R", 50.0))
     R, theta, q, M1 = pick("R_orb", R0), pick("theta_orb", 0.0), pick("q", q0), pick("M_1", 1.0)
     if run.alone and row < 0:
-        R, q = q0 / (1 + q0) * R0, 0.0   # the lone hole sits where the binary's primary would
+        # The lone hole sits where the binary's primary would, or at the origin in the primary frame.
+        R, q = (0.0 if run.primary_frame else q0 / (1 + q0) * R0), 0.0
     if run.alone and q0 == 0.0:
         R, theta = 0.0, 0.0
     return Snapshot(step=s, t=float(times[steps.index(s)]), psi=psi, r=run.r, modes=run.modes, psi_dt=psi_dt,

@@ -54,6 +54,8 @@ def snapshot_2d(run, ax, cmap="inferno", plane="xy", r_plot=200.0, snapshot=None
         theta, q, R = snap.theta_orb, snap.q, snap.R_orb
         if run.alone:
             spots = [(R, theta)]                                   # R_orb is the lone hole's distance
+        elif run.primary_frame:
+            spots = [(0.0, theta), (R, theta + math.pi)]           # primary at the origin, companion
         else:
             spots = [(q / (1 + q) * R, theta), (R / (1 + q), theta + math.pi)]  # primary, companion
         for k, (d, ang) in enumerate(spots):
