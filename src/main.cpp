@@ -111,6 +111,7 @@ int main(int argc, char **argv)
     // Without a companion, evolve_orbit only lets the primary's mass and spin follow the horizon fluxes.
     solver.evolve_orbit = cfg.evolve_orbit;
     solver.dipole_absorption = cfg.dipole_absorption;
+    solver.swave_boost = cfg.swave_boost;
     // The hydrogenic level of the initial state, alpha = mu M1 with M1 = 1.
     solver.reference_energy = cfg.energy_reference ? -0.5 * cfg.mu * cfg.mu * cfg.mu / (cfg.n * cfg.n) : 0.0;
     solver.chi1 = cfg.spin_1;

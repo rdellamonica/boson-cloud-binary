@@ -57,6 +57,7 @@ struct Config
     /// Take the CN steps relative to the initial level's energy -mu^3 / (2 n^2), so that
     /// horizon growth and decay rates do not depend on dt (default true).
     bool energy_reference = true;
+    bool swave_boost = true;            ///< Boost each moving hole's s-wave kernel to its rest frame (default true).
     bool dipole_absorption = false;     ///< Add the dipolar (l = 1) horizon channels to the absorbers (default false).
     int l_max;                          ///< Largest retained multipole (default 5).
     int num_steps;                      ///< Number of time samples; 0 uses num_periods.
@@ -206,6 +207,7 @@ inline Config load_config(const std::string &filename)
     if (c.frame != "com" && c.frame != "primary")
         throw std::invalid_argument("binary.frame must be \"com\" or \"primary\"");
     c.dipole_absorption = tbl["simulation"]["dipole_absorption"].value_or(false);
+    c.swave_boost = tbl["simulation"]["swave_boost"].value_or(true);
     c.energy_reference = tbl["simulation"]["energy_reference"].value_or(true);
     if (c.dipole_absorption && !c.absorption)
         throw std::invalid_argument("simulation.dipole_absorption needs simulation.absorption = true");

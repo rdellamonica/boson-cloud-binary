@@ -5,6 +5,7 @@
 #include "CrankNicolsonModes.hpp"
 #include "TestUtils.hpp"
 #include <gsl/gsl_integration.h>
+#include <gsl/gsl_sf_bessel.h>
 #include <gsl/gsl_sf_legendre.h>
 #include <omp.h>
 #include <cmath>
@@ -458,11 +459,64 @@ void pruned_and_stretched_budget()
     require(cn->absorbed_spin(1) != 0.0 && cn->absorbed_mass(1) > 1e-4 * cloud0, "Stretched-grid dipolar test is vacuous");
 }
 
+// The s-wave kernel of a moving hole in its rest frame: a field at rest about the hole,
+// e^{i k.x} with k = mu v_a, has the full overlap |int K| = 1 with the boosted kernel, and a field
+// at rest in the simulation frame only f = int K j0(k rho) d^3rho. Without the boost it is the
+// other way round. Fields are windowed to the primary, so the companion's sink sees nothing.
+void swave_kernel_boost()
+{
+    for (const bool boost : {true, false}) {
+        test::ScratchDir dir("swave_boost");
+        Setup s;
+        s.dipole = false;
+        s.mu = 2.0;
+        s.l_max = 10;
+        s.smear = 3.0;
+        auto cn = make(s);
+        cn->swave_boost = boost;
+        run_past_ramp(*cn, 4);
+        for (int step = 2; step <= 3; ++step)
+            cn->step(step); // the sinks switch on over the first period, at the orbit's speed
+        const double R1 = s.q / (1 + s.q) * s.R, k = s.mu * cn->Omega * R1, width = s.smear;
+        const double phi_k = cn->theta + 0.5 * M_PI; // the primary moves along +phi
+        Eigen::VectorXcd plane = Eigen::VectorXcd::Zero(cn->Nr * cn->n_modes), still = plane;
+        for (int j = 0; j < cn->n_modes; ++j) {
+            const auto [l, m] = cn->modes[j];
+            const dcomplex angular = 4.0 * M_PI * std::pow(dcomplex(0.0, 1.0), l) * std::conj(Y(l, m, 0.0, phi_k));
+            for (int i = 1; i < cn->Nr - 1; ++i) {
+                const double r = cn->r[i];
+                const double window = r < 10.0 ? 1.0 : (r > 11.5 ? 0.0 : 0.5 * (1.0 + std::cos(M_PI * (r - 10.0) / 1.5)));
+                plane[j * cn->Nr + i] = window * r * angular * gsl_sf_bessel_jl(l, k * r);
+                if (l == 0)
+                    still[j * cn->Nr + i] = window * r * std::sqrt(4.0 * M_PI);
+            }
+        }
+        const double rate_plane = cn->dr * plane.dot(cn->apply_sink(plane)).real();
+        const double rate_still = cn->dr * still.dot(cn->apply_sink(still)).real();
+        // f = int K j0(k rho) rho^2 d rho / int K rho^2 d rho.
+        double num = 0.0, den = 0.0;
+        for (int n = 0, N = 200000; n < N; ++n) {
+            const double rho = width * (n + 0.5) / N, w = bump(rho, width) * rho * rho;
+            num += w * (k * rho > 0.0 ? std::sin(k * rho) / (k * rho) : 1.0);
+            den += w;
+        }
+        const double f2 = (num / den) * (num / den);
+        const double ratio = rate_plane / rate_still, expected = boost ? 1.0 / f2 : f2;
+        std::cout << "  boost " << boost << ": k eps = " << k * width << ", |plane|^2 / |still|^2 = " << ratio
+                  << " (expected " << expected << ")\n";
+        require(f2 < 0.97, "Fixture: the boost is too small to test");
+        require(std::abs(ratio - expected) < 2e-4 * expected, "The s-wave kernel is not in the hole's rest frame");
+    }
+}
+
 void config_toggle()
 {
     test::ScratchDir dir("config");
     std::ofstream("off.toml") << "[simulation]\nabsorption = true\n";
     require(!load_config("off.toml").dipole_absorption, "Dipolar absorption must be off by default");
+    require(load_config("off.toml").swave_boost, "The s-wave kernel boost must be on by default");
+    std::ofstream("noboost.toml") << "[simulation]\nabsorption = true\nswave_boost = false\n";
+    require(!load_config("noboost.toml").swave_boost, "swave_boost = false was not read");
     require(load_config("off.toml").secondary_potential, "The companion must be on by default");
     std::ofstream("alone.toml") << "[simulation]\nsecondary_potential = false\n";
     require(!load_config("alone.toml").secondary_potential, "secondary_potential = false was not read");
@@ -502,5 +556,6 @@ int main()
                          std::pair{"stretched grid with pruning", &pruned_and_stretched_budget},
                          std::pair{"isolated hole, evolving mass and spin", &isolated_hole_with_evolving_mass_and_spin},
                          std::pair{"superradiant rate independent of dt", &superradiant_rate_independent_of_dt},
+                         std::pair{"s-wave kernel in the hole's rest frame", &swave_kernel_boost},
                          std::pair{"configuration toggle", &config_toggle});
 }

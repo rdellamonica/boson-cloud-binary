@@ -275,6 +275,14 @@ public:
      * @c absorption and @c l_max >= 1). Set before initialize().
      */
     bool dipole_absorption = false;
+    /**
+     * Boost the s-wave kernel of a moving hole to its rest frame, K -> e^{i mu v_a . rho} K
+     * (default true), as the dipolar kernels are. Without it a bound l = 1 cloud, which is
+     * e^{i mu v_a . x} psi_rest in the frame where the hole moves, overlaps the kernel at first
+     * order in mu v_a epsilon. A hole at rest (the primary in the primary frame, a lone hole)
+     * is unaffected.
+     */
+    bool swave_boost = true;
     /// Energy E_ref the Crank-Nicolson step is taken relative to: psi_n+1 =
     /// exp(-i E_ref dt) CN[H - E_ref] psi_n. CN multiplies a level's growth or
     /// decay rate by 1 / (1 + ((E - E_ref) dt / 2)^2), so E_ref at the cloud's
@@ -809,6 +817,18 @@ private:
         std::vector<dcomplex> reference[2];
     };
     DipoleProfile dipole_profile1, dipole_profile2;
+    /// Rest-frame (boosted) s-wave kernel of a moving hole: reference[j * count + (i - first)].
+    struct BoostedSwaveProfile {
+        double radius = -1.0, width = -1.0, boost = 0.0;
+        int first = 0, count = 0;
+        std::vector<dcomplex> reference;
+    };
+    BoostedSwaveProfile boosted_swave1, boosted_swave2;
+    /// v_j(r; 0) = r int dOmega Y_j^* e^{i boost rho_y} K(rho), hole on +x moving along +y,
+    /// normalised as the unboosted kernel (int K d^3x = 1 on the grid).
+    void update_boosted_swave_profile(BoostedSwaveProfile &profile, double radius, double width, double boost);
+    /// Rotate the reference to azimuth @p azimuth: v_j(r; phi) = e^{-i M_j phi} v_j(r; 0).
+    void fill_boosted_swave_sink(const BoostedSwaveProfile &profile, double azimuth, int body, SwaveSink &sink);
     /// Recompute the reference weights if the radius, width or boost (mu * v_a) changed.
     void update_dipole_profile(DipoleProfile &profile, double radius, double width, double boost);
     /// Rotate a reference profile to azimuth @p azimuth into the two sinks of a body.

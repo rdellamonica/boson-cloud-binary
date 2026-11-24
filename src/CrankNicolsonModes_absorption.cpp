@@ -518,6 +518,166 @@ void CrankNicolsonModes::update_dipole_profile(
     }
 }
 
+void CrankNicolsonModes::update_boosted_swave_profile(BoostedSwaveProfile &profile, double radius, double width,
+                                                      double boost)
+{
+    int first = 0, count = 0;
+    {
+        // Same support as the other sinks: interior nodes with |r - radius| < width.
+        const double *begin = r.data() + 1, *end = r.data() + Nr - 1;
+        const double *lower = std::upper_bound(begin, end, radius - width);
+        const double *upper = std::lower_bound(lower, end, radius + width);
+        first = static_cast<int>(lower - r.data());
+        count = width > 0.0 ? static_cast<int>(upper - lower) : 0;
+    }
+    const std::size_t size = static_cast<std::size_t>(n_modes) * std::max(count, 0);
+    if (profile.radius == radius && profile.width == width && profile.boost == boost && profile.first == first &&
+        profile.count == count && profile.reference.size() == size)
+        return;
+    profile.radius = radius;
+    profile.width = width;
+    profile.boost = boost;
+    profile.first = first;
+    profile.count = count;
+    profile.reference.assign(size, 0.0);
+    double spacing = dr;
+    if (!uniform_grid)
+    {
+        const int i = std::clamp(node_at(radius - r(0)), 0, Nr - 2);
+        spacing = r(i + 1) - r(i);
+    }
+    if (width < spacing || width <= 0.0 || radius <= 0.0 || count <= 0)
+    {
+        profile.count = 0;
+        profile.reference.clear();
+        return;
+    }
+    // The quadrature of update_dipole_profile() with 1 in place of rho Y_1m: polar angle gamma
+    // about the hole's direction (z = 1 - cos gamma over the cap), midpoint rule in the azimuth
+    // beta, exact for the trigonometric polynomial of degree l_max plus the boost's Bessel tail.
+    const int ng = std::max(128, l_max + 16);
+    const int tail = 14 + static_cast<int>(std::ceil(4.0 * std::abs(boost) * width));
+    const int nb = 2 * ((l_max + 1 + tail + 1) / 2);
+    std::vector<double> nodes, weights;
+    gauss_legendre_unit(ng, nodes, weights);
+    std::vector<double> cos_beta(nb / 2), sin_beta(nb / 2);
+    for (int b = 0; b < nb / 2; ++b)
+    {
+        cos_beta[b] = std::cos(2.0 * M_PI * (b + 0.5) / nb);
+        sin_beta[b] = std::sin(2.0 * M_PI * (b + 0.5) / nb);
+    }
+    const int stride = l_max + 1;
+    std::vector<double> rec_a(static_cast<std::size_t>(stride) * stride, 0.0), rec_b(rec_a.size(), 0.0),
+        diagonal(stride, 0.0);
+    diagonal[0] = std::sqrt(1.0 / (4.0 * M_PI));
+    for (int m = 1; m <= l_max; ++m)
+        diagonal[m] = -std::sqrt((2.0 * m + 1.0) / (2.0 * m)) * diagonal[m - 1];
+    for (int m = 0; m <= l_max; ++m)
+        for (int l = m + 1; l <= l_max; ++l)
+        {
+            rec_a[l * stride + m] = std::sqrt((4.0 * l * l - 1.0) / (static_cast<double>(l) * l - m * m));
+            rec_b[l * stride + m] = std::sqrt(((l - 1.0) * (l - 1.0) - m * m) / (4.0 * (l - 1.0) * (l - 1.0) - 1.0));
+        }
+    const double front = 2.0 * (2.0 * M_PI / nb); // beta weight, doubled for the mirror half
+    const double width2 = width * width;
+    std::vector<double> solid(count, 0.0); // int dOmega K at each node, for the normalisation
+#pragma omp parallel if (static_cast<long>(count) * n_modes >= 256)
+    {
+        std::vector<double> Q(static_cast<std::size_t>(stride) * stride, 0.0);
+        std::vector<dcomplex> power(stride), mirrored(stride), sum(n_modes);
+#pragma omp for schedule(dynamic, 1)
+        for (int k = 0; k < count; ++k)
+        {
+            const double ri = r[first + k];
+            const double delta = ri - radius;
+            const double product = 2.0 * ri * radius;
+            const double cap = std::min(2.0, (width2 - delta * delta) / product);
+            std::fill(sum.begin(), sum.end(), dcomplex(0.0));
+            double plain = 0.0;
+            for (int g = 0; g < ng; ++g)
+            {
+                const double z = cap * nodes[g];
+                const double distance2 = delta * delta + product * z;
+                if (!(distance2 < width2))
+                    continue;
+                const double kernel = cap * weights[g] * front * std::exp(-1.0 / (1.0 - distance2 / width2));
+                const double cos_gamma = 1.0 - z, sin_gamma = std::sqrt(z * (2.0 - z));
+                plain += kernel * nb / 2;
+                for (int b = 0; b < nb / 2; ++b)
+                {
+                    const double nx = cos_gamma, ny = sin_gamma * cos_beta[b], nz = sin_gamma * sin_beta[b];
+                    // Y_LM^* = Q_LM(n_z) (n_x - i n_y)^M, Y_{L,-M}^* = (-1)^M Y_LM, times K and the boost phase.
+                    const dcomplex common = kernel * std::polar(1.0, boost * ri * ny);
+                    power[0] = mirrored[0] = common;
+                    for (int m = 1; m <= l_max; ++m)
+                    {
+                        power[m] = power[m - 1] * dcomplex(nx, -ny);
+                        mirrored[m] = mirrored[m - 1] * dcomplex(-nx, -ny);
+                    }
+                    for (int m = 0; m <= l_max; ++m)
+                    {
+                        Q[m * stride + m] = diagonal[m];
+                        if (m < l_max)
+                            Q[(m + 1) * stride + m] = std::sqrt(2.0 * m + 3.0) * nz * diagonal[m];
+                        for (int l = m + 2; l <= l_max; ++l)
+                            Q[l * stride + m] =
+                                rec_a[l * stride + m] * (nz * Q[(l - 1) * stride + m] - rec_b[l * stride + m] * Q[(l - 2) * stride + m]);
+                    }
+                    for (int j = 0; j < n_modes; ++j)
+                    {
+                        const int M = modes[j].m, absM = std::abs(M);
+                        sum[j] += Q[modes[j].l * stride + absM] * (M >= 0 ? power[absM] : mirrored[absM]);
+                    }
+                }
+            }
+            solid[k] = plain;
+            for (int j = 0; j < n_modes; ++j)
+                profile.reference[static_cast<std::size_t>(j) * count + k] = ri * sum[j];
+        }
+    }
+    // int K d^3x = 1 on the grid, as update_absorption_profile() normalises the unboosted kernel.
+    double norm = 0.0;
+    for (int k = 0; k < count; ++k)
+        norm += node_weight(first + k) * r[first + k] * r[first + k] * solid[k];
+    if (norm > 0.0)
+        for (dcomplex &value : profile.reference)
+            value /= norm;
+    else
+    {
+        profile.count = 0;
+        profile.reference.clear();
+    }
+}
+
+void CrankNicolsonModes::fill_boosted_swave_sink(const BoostedSwaveProfile &profile, double azimuth, int body,
+                                                 SwaveSink &sink)
+{
+    reset_sink_support(sink, profile.radius, profile.width);
+    sink.body = body;
+    sink.m = 0;
+    if (profile.count <= 0 || profile.reference.empty())
+    {
+        sink.count = 0;
+        return;
+    }
+    sink.first = profile.first;
+    sink.count = profile.count;
+    for (int j = 0; j < n_modes; ++j)
+    {
+        if (!active_modes[j])
+            continue; // Galerkin restriction to the evolved modes
+        const dcomplex phase = std::polar(1.0, -modes[j].m * azimuth);
+        const Eigen::Index offset = static_cast<Eigen::Index>(j) * Nr + sink.first;
+        const dcomplex *source = profile.reference.data() + static_cast<std::size_t>(j) * sink.count;
+        for (int k = 0; k < sink.count; ++k)
+        {
+            sink.v[offset + k] = phase * source[k];
+            if (!uniform_grid)
+                sink.w[offset + k] = node_weight[sink.first + k] * sink.v[offset + k];
+        }
+    }
+}
+
 void CrankNicolsonModes::fill_dipole_sinks(const DipoleProfile &profile, double azimuth, double M, double chi,
                                            double ramp, SwaveSink *pair)
 {
@@ -579,8 +739,22 @@ void CrankNicolsonModes::build_spherical_absorption()
     // rate = A_h * |integral K psi d^3x|^2. Any l>0 component about the
     // black hole has zero overlap with it; the dipolar sinks below take l=1.
 
-    build_swave_projector(absorption_profile1, false, sink1);
-    build_swave_projector(absorption_profile2, true, sink2);
+    // Boost of the kernels to each hole's rest frame: mu * v_a, with v_a tangential.
+    const double speed = mu * (counter ? -1.0 : 1.0) * Omega;
+    if (swave_boost && speed * R1 != 0.0)
+    {
+        update_boosted_swave_profile(boosted_swave1, R1, epsilon_smear * M1, speed * R1);
+        fill_boosted_swave_sink(boosted_swave1, theta, 1, sink1);
+    }
+    else
+        build_swave_projector(absorption_profile1, false, sink1);
+    if (swave_boost && speed * R2 != 0.0)
+    {
+        update_boosted_swave_profile(boosted_swave2, R2, epsilon_smear * M2, speed * R2);
+        fill_boosted_swave_sink(boosted_swave2, theta + M_PI, 2, sink2);
+    }
+    else
+        build_swave_projector(absorption_profile2, true, sink2);
     // Gamma = strength * v w^dagger, with w = v and strength = A_h dr on a uniform grid.
     sink1.strength = Ah1 * (uniform_grid ? dr : 1.0);
     sink2.strength = Ah2 * (uniform_grid ? dr : 1.0);
@@ -595,8 +769,6 @@ void CrankNicolsonModes::build_spherical_absorption()
             sink.strength = 0.0;
         return;
     }
-    // Boost of the kernels to each hole's rest frame: mu * v_a, with v_a tangential.
-    const double speed = mu * (counter ? -1.0 : 1.0) * Omega;
     update_dipole_profile(dipole_profile1, R1, epsilon_smear * M1, speed * R1);
     update_dipole_profile(dipole_profile2, R2, epsilon_smear * M2, speed * R2);
     fill_dipole_sinks(dipole_profile1, theta, M1, chi1, ramp, dipole_sinks);

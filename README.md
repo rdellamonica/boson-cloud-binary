@@ -234,6 +234,7 @@ Every key is optional; the defaults are in [`include/Config.hpp`](include/Config
 | | `power_average_orbits` | Orbits in the rolling average of the binary power (default 2) |
 | | `power_average_window` | Shape of that window in the orbital phase: `"boxcar"` (default) or `"hann"`. A boxcar of N orbits cancels only frequencies k/N per orbit and passes about sinc(f N) of anything else, so a cloud ringing at a non-harmonic frequency makes the separation wiggle. `"hann"` tapers both ends of the window (sin^2) and passes |sinc(x)/(1 - x^2)|, x = f N, instead: for a beat at 1.15 per orbit that is 2.6% at N = 2 and 0.33% at N = 4, against 12.6% for the 1-orbit boxcar, with the same centre and lag; use N >= 2 with it, since a 1-orbit Hann window does not cancel the orbital frequency itself. Not stored in checkpoints: a resumed run uses the configured shape |
 | | `absorption`, `epsilon_smear` | Enable the black-hole sinks; sink radius in units of each mass |
+| | `swave_boost` | Take each moving hole's s-wave kernel in the hole's rest frame, `exp(i mu v_a . rho) K` (default `true`); `false` gives the old unboosted kernel. See *Absorption* below |
 | | `dipole_absorption` | Add the dipolar (`l = 1` about each hole) horizon channels to the sinks (default `false`; needs `absorption = true` and `l_max >= 1`). See *Dipolar absorption* below |
 | | `energy_reference` | Take each Crank-Nicolson step relative to the initial level's energy `E = -mu^3 / (2 n^2)` and restore the phase `exp(-i E dt)` exactly (default `true`). Plain CN multiplies the growth or decay rate of a level by `1 / (1 + (E dt / 2)^2)`, so without it the horizon rates (superradiant growth included) fall with dt once `|E| dt` approaches 1. The stored states and every diagnostic are unchanged |
 | | `epsilon` | Offset of the first radial node |
@@ -343,6 +344,22 @@ The sink `Gamma_a = A_h |K_a><K_a|`, with the horizon area `A_h = 8 pi M_a r_+`
 of the field about that hole, and enters as `H_full = H - i Gamma / 2`. Because
 it has rank one, it is kept out of the sparse matrix and handled in the solver
 with a Woodbury-corrected preconditioner.
+
+The kernel of a moving hole is taken in the hole's rest frame,
+`K_a -> exp(i mu v_a . rho) K_a(rho)` with `rho = x - x_a` (`swave_boost = true`,
+the default), as the dipolar kernels are. A cloud bound to a hole moving at
+`v_a` is `exp(i mu v_a . x) psi_rest(x - x_a)`, so the unboosted overlap is
+`int K exp(i mu v_a . rho) psi_rest`. The plane wave is not spherical about the
+hole: its first-order term `i mu v_a . rho` is an `l = 1` harmonic, so the
+unboosted "s-wave" kernel takes from an `l = 1` (2p) cloud at first order in
+`mu v_a epsilon`, `A_h (mu v_a <rho^2>_K / 3)^2 |C|^2` for `psi_rest ~ C (rho_x + i rho_y)`,
+with none of the `k_+` suppression of the true dipolar rate (a pure s-wave cloud
+only sees it at second order). Holes at rest (the primary in the primary frame,
+a lone hole) are unchanged. The weights `r int dOmega Y_LM^* exp(i mu v_a . rho) K`
+use the dipolar channels' quadrature, are rebuilt when `R_a` or `Omega` change,
+and keep the unboosted normalisation `int K d^3x = 1`. Test (`dipole_absorption`):
+a field at rest about the hole, `exp(i mu v_a . x)`, has the full overlap and a
+static field `int K j0(mu v_a rho)`, to 1e-6; without the boost, the reverse.
 
 **Dipolar absorption.** With `dipole_absorption = true` each hole also gets the
 operators `gamma_1m |g_1m><g_1m|` for `m = -1, +1`, with `m` measured along `+z`
@@ -461,7 +478,7 @@ residual field). This is exactly the companion's interior L = 1 term with the
 opposite sign, so the companion's L = 1 profile becomes q/(1+q) (R/r^2 - r/R^2)
 outside r = R and zero inside: the cloud about the primary feels the tidal
 field and higher multipoles only. The sinks sit at the origin and at R, with the
-companion's dipolar kernels boosted by its relative velocity Omega R. The
+companion's kernels (s-wave and dipolar) boosted by its relative velocity Omega R. The
 self-gravity recoil (the cloud's pull on the hole) adds to this field. The
 L_z budget and the torques in it are those of this frame (about the primary).
 

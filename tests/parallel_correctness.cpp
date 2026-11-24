@@ -122,6 +122,7 @@ Eigen::VectorXcd test_evolution(int threads, int scenario, bool ilut)
                          0.0, 30.0, scenario == 2, absorb, 10,
                          ramp_periods, smear, "fixture.toml");
     cn.evolve_orbit = absorb;
+    cn.swave_boost = false; // compared with the unboosted reference sink
     cn.use_block_preconditioner = !ilut;
     cn.theta = 0.3;
     cn.Omega = cn.Omega_0;

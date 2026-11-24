@@ -133,6 +133,7 @@ void test_geometry(double radius, double smear, bool counter, int threads, int l
     // q = 0.01: the secondary's absorber (0.08) is below dr = 0.25 and disabled.
     CrankNicolsonModes cn(129,32,1,0,lmax,.2,0,.01,0,90,counter,true,100,0,smear,"fixture.toml");
     cn.evolve_orbit=false;
+    cn.swave_boost=false; // the independent reference is the kernel without the rest-frame boost
     cn.R1=radius;
     cn.theta=.73;
     cn.set_initial_state_full(Eigen::VectorXcd::Zero(cn.Nr*cn.n_modes));
