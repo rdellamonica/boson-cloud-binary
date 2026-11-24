@@ -477,15 +477,22 @@ the cloud's mass dipole along the orbit's tangent) and F1 = -M1 mu <r^/r^2>.
 For a cloud at rest relative to the binary this equals the frame's torque, so
 the two differ only while the cloud's dipole moves on its own (a sloshing 2p,
 the 2s from the ramp); the difference is then about (M2/M) |R x D''|. The
-sinks' absorbed L_z about the primary is credited as before; the momentum they
-absorb is left out, as for the dipolar sinks in the COM frame. With
+absorbed L_z credited to the orbit is that about the centre of mass: the one
+about the primary plus x1 x P_abs = -(M2/M) R P_abs,t, where P_abs =
+Re<psi| p Gamma |psi> is the momentum all the sinks take (<psi|p v> from
+p = i mu [H0, r]). In the COM frame this lever arm is what makes the s-wave
+sink's absorbed L_z large (about 124 hbar per boson for a 2p cloud at q = 0.15,
+R = 270): the projector takes a large momentum from the 2p and s-wave interference.
+Without it the primary-frame orbit decayed twice as fast as the COM one. With
 `evolve_orbit = true` the separation follows this power and the GW decay with
 the primary kept at the origin, and Omega, dt and the fictitious field follow R.
 Self-gravity still needs a fixed orbit.
 The test `primary_frame` checks the cancellation, that a 1s cloud on the
 primary is not polarised (its l = 1 share stays 5e-6 of the share it gets
 without the fictitious field), Ehrenfest's theorem for the forces above,
-(R x D'')_z = (R x F1)_z + tau2, on a sloshing 1s + 2p cloud (to 5e-4), and
+(R x D'')_z = (R x F1)_z + tau2, on a sloshing 1s + 2p cloud (to 5e-4), the
+same with the sinks on, D'' = F - P_abs - (mu Re<r Gamma>)' (the P_abs term
+50 times above the residual), and
 the vacuum inspiral; `restart` resumes an evolving primary-frame orbit
 bitwise.
 

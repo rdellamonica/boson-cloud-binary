@@ -262,6 +262,84 @@ void CrankNicolsonModes::cloud_moment(const Eigen::VectorXcd &psi, int n, double
     tangential = -mu * total_t * measure;
 }
 
+namespace
+{
+/// Pair sums of the dipole operator between two states: S_R = -<a|R^.r|b>, S_t = -<a|t^.r|b>.
+struct DipoleForm
+{
+    dcomplex radial = 0.0, tangential = 0.0;
+};
+} // namespace
+
+void CrankNicolsonModes::absorbed_momentum_rate(const Eigen::VectorXcd &psi, double &radial, double &tangential) const
+{
+    sink_vector_rates(psi, true, radial, tangential);
+}
+
+void CrankNicolsonModes::absorbed_dipole_rate(const Eigen::VectorXcd &psi, double &radial, double &tangential) const
+{
+    sink_vector_rates(psi, false, radial, tangential);
+}
+
+void CrankNicolsonModes::sink_vector_rates(const Eigen::VectorXcd &psi, bool momentum, double &radial,
+                                           double &tangential) const
+{
+    radial = tangential = 0.0;
+    if (!sink_active || psi.size() != static_cast<Eigen::Index>(Nr) * n_modes)
+        return;
+    const int last = std::min(idx_ex, Nr - 2);
+    const double strength = potential_state.strength;
+    // Same angular sums as cloud_moment(), between two different states.
+    const auto form = [&](const Eigen::VectorXcd &a, const Eigen::VectorXcd &b) {
+        DipoleForm result;
+        for (const int j : active_list)
+            for (std::size_t p = row_pair_start[j]; p < row_pair_start[j + 1]; ++p)
+            {
+                double weight = 0.0;
+                for (const auto &term : mode_pairs[p].terms)
+                    if (term.l_star == 1)
+                        weight += term.weight;
+                if (weight == 0.0)
+                    continue;
+                const dcomplex *a_j = a.data() + static_cast<Eigen::Index>(j) * Nr;
+                const dcomplex *b_k = b.data() + static_cast<Eigen::Index>(mode_pairs[p].col_mode) * Nr;
+                dcomplex moment = 0.0;
+                for (int i = 1; i <= last; ++i)
+                    moment += std::conj(a_j[i]) * ((uniform_grid ? r[i] : r[i] * node_weight[i]) * b_k[i]);
+                const double parity = mode_pairs[p].m_star % 2 == 0 ? 1.0 : -1.0;
+                const dcomplex angular = parity * weight * (pair_phase[p] / strength) * moment;
+                result.radial += angular;
+                result.tangential += I * static_cast<double>(mode_pairs[p].m_star) * angular;
+            }
+        const double measure = uniform_grid ? dr : 1.0;
+        result.radial *= measure;
+        result.tangential *= measure;
+        return result;
+    };
+    const Eigen::VectorXcd H0psi = momentum ? Eigen::VectorXcd(H0 * psi) : Eigen::VectorXcd();
+    for (const SwaveSink *sink : active_sinks(psi.size()))
+    {
+        const dcomplex coefficient = sink->strength * sink_dot(*sink, psi); // Gamma psi = coefficient v
+        if (coefficient == 0.0)
+            continue;
+        if (!momentum)
+        {
+            // mu <psi|n.r|v> = -mu S_n(psi, v).
+            const DipoleForm d = form(psi, sink->v);
+            radial += (coefficient * (-mu * d.radial)).real();
+            tangential += (coefficient * (-mu * d.tangential)).real();
+            continue;
+        }
+        const Eigen::VectorXcd H0v = H0 * sink->v;
+        const DipoleForm left = form(H0psi, sink->v), right = form(psi, H0v);
+        // <psi|p_n v> = i mu (<H0 psi|n.r|v> - <psi|n.r|H0 v>) = -i mu (S_n(H0 psi, v) - S_n(psi, H0 v)).
+        const dcomplex p_R = -I * mu * (left.radial - right.radial);
+        const dcomplex p_t = -I * mu * (left.tangential - right.tangential);
+        radial += (coefficient * p_R).real();
+        tangential += (coefficient * p_t).real();
+    }
+}
+
 double CrankNicolsonModes::binary_torque(const Eigen::VectorXcd &psi) const
 {
     // step_binary_power without Omega_z: sum of Re(i m_* <psi_j|V_p psi_k>) inside r_ex.

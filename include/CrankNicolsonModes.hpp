@@ -421,6 +421,18 @@ public:
      * the frame's torque.
      */
     double primary_frame_orbit_torque(const Eigen::VectorXcd &psi) const;
+    /**
+     * @brief Momentum the sinks take from the cloud, Re<psi| p Gamma |psi> summed over the sinks,
+     * along the companion's direction (@p radial) and its tangent (@p tangential).
+     *
+     * <psi|p v> comes from p = i mu [H0, r] (H0 and the primary's potential are central), with the
+     * dipole couplings of the retained mode pairs. In the primary frame the orbit gets back
+     * x1 x P = -(M2/M) R P_t with the absorbed L_z, as the COM frame does through its lever arm.
+     */
+    void absorbed_momentum_rate(const Eigen::VectorXcd &psi, double &radial, double &tangential) const;
+    void sink_vector_rates(const Eigen::VectorXcd &psi, bool momentum, double &radial, double &tangential) const;
+    /// Rate mu Re<psi| r Gamma |psi> at which the sinks take mass dipole from the cloud (same projections).
+    void absorbed_dipole_rate(const Eigen::VectorXcd &psi, double &radial, double &tangential) const;
 
     /// @name Operators
     /// @{

@@ -370,6 +370,14 @@ void CrankNicolsonModes::step(int step_id)
         absorbed_J_1 += spin_rate_1 * dt;
         absorbed_J_2 += spin_rate_2 * dt;
         Lz_abs_rate = absorbed_Lz_rate(midpoint) - (spin_rate_1 + spin_rate_2);
+        // Primary frame: L_z about the COM of what the sinks take is that about the primary plus
+        // x1 x P_abs, x1 = -(M2/M) R. (In the COM frame the lever arm is in the sink kernels.)
+        if (primary_frame)
+        {
+            double radial = 0.0, tangential = 0.0;
+            absorbed_momentum_rate(midpoint, radial, tangential);
+            Lz_abs_rate -= M2 / (M1 + M2) * R2 * tangential;
+        }
     }
     else
         Lz_abs_rate = 0.0;

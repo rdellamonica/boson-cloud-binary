@@ -21,11 +21,12 @@ constexpr double kQ = 1.0, kR = 60.0, kMu = 0.5;
 
 /// Fixed binary, no ramp. primary: configure_primary_frame(); naive: R1 = 0, R2 = R
 /// by hand, i.e. the companion's potential about the primary without the fictitious field.
-std::unique_ptr<CrankNicolsonModes> make_binary(int Nr, double L, double dt, int l_max, bool primary, bool naive)
+std::unique_ptr<CrankNicolsonModes> make_binary(int Nr, double L, double dt, int l_max, bool primary, bool naive,
+                                                bool absorption = false)
 {
     std::ofstream("fixture.toml") << "# primary-frame fixture\n";
-    auto cn = std::make_unique<CrankNicolsonModes>(Nr, L, dt, 0.0, l_max, kMu, 0.01, kQ, 0.0, kR, false, false, 1000,
-                                                   0.0, 2.0, "fixture.toml");
+    auto cn = std::make_unique<CrankNicolsonModes>(Nr, L, dt, 0.0, l_max, kMu, 0.01, kQ, 0.0, kR, false, absorption,
+                                                   1000, 0.0, 2.0, "fixture.toml");
     cn->evolve_orbit = false;
     if (primary)
         cn->configure_primary_frame();
@@ -217,46 +218,63 @@ Eigen::VectorXcd sloshing_cloud(const CrankNicolsonModes &cn)
 // F2 enters through (R x F2)_z = tau2 and F1 = -M1 mu <r^/r^2>. Ehrenfest checks both: the
 // mass dipole D = mu <r> obeys D'' = F1 + F2 - m a1 (the frame's field), so
 // (R x D'')_z = (R x F1)_z + tau2 at every step, for a cloud whose dipole does not co-rotate.
-void orbit_torque_follows_the_cloud()
+void orbit_torque_follows_the_cloud(bool absorption)
 {
-    test::ScratchDir dir("ehrenfest");
+    test::ScratchDir dir(absorption ? "ehrenfest_sinks" : "ehrenfest");
     const int steps = 400;
-    auto cn = make_binary(1201, 120.0, 0.5, 3, true, false);
+    auto cn = make_binary(1201, 120.0, 0.5, 3, true, false, absorption);
+    if (absorption)
+        cn->dipole_absorption = true;
     start(*cn, sloshing_cloud(*cn), steps);
     const double M = cn->M1 + cn->M2, a1 = cn->M2 / (kR * kR);
-    std::vector<double> X, Y, theta, lhs_force, tau_orbit, tau_frame;
+    // With sinks: D' = <p> - mu Re<r Gamma>, <p>' = F - P_abs, so D'' = F - P_abs - (mu Re<r Gamma>)'.
+    std::vector<double> X, Y, SX, SY, theta, lhs_force, tau_orbit, tau_frame, kick;
     for (int s = 2; s <= steps + 1; ++s)
     {
         cn->step(s);
         // Dipole on fixed axes: the companion's direction and its tangent at theta = 0.
-        double x = 0.0, y = 0.0, radial = 0.0, dipole_t = 0.0, pull_t = 0.0;
+        double x = 0.0, y = 0.0, radial = 0.0, dipole_t = 0.0, pull_t = 0.0, p_r = 0.0, p_t = 0.0, s_r = 0.0, s_t = 0.0;
         cn->cloud_moment(cn->psi, 1, -cn->theta, x, y);
         cn->cloud_moment(cn->psi, 1, 0.0, radial, dipole_t);
         cn->cloud_moment(cn->psi, -2, 0.0, radial, pull_t);
+        cn->absorbed_momentum_rate(cn->psi, p_r, p_t);
+        cn->absorbed_dipole_rate(cn->psi, s_r, s_t);
+        const double c = std::cos(cn->theta), sn = std::sin(cn->theta);
         const double tau2 = cn->binary_torque(cn->psi) - a1 * dipole_t;
         X.push_back(x);
         Y.push_back(y);
+        SX.push_back(c * s_r - sn * s_t);
+        SY.push_back(sn * s_r + c * s_t);
         theta.push_back(cn->theta);
-        lhs_force.push_back(-cn->M1 * kR * pull_t + tau2);
+        lhs_force.push_back(-cn->M1 * kR * pull_t + tau2 - kR * p_t);
+        kick.push_back(kR * p_t);
         tau_orbit.push_back(cn->primary_frame_orbit_torque(cn->psi));
         tau_frame.push_back(cn->binary_torque(cn->psi));
     }
-    double worst = 0.0, scale = 0.0, frame_gap = 0.0;
+    double worst = 0.0, scale = 0.0, frame_gap = 0.0, kick_max = 0.0;
     for (std::size_t n = 1; n + 1 < X.size(); ++n)
     {
         const double dt2 = cn->dt * cn->dt;
-        const double Xpp = (X[n + 1] - 2.0 * X[n] + X[n - 1]) / dt2, Ypp = (Y[n + 1] - 2.0 * Y[n] + Y[n - 1]) / dt2;
+        const double Xpp = (X[n + 1] - 2.0 * X[n] + X[n - 1]) / dt2 + (SX[n + 1] - SX[n - 1]) / (2.0 * cn->dt);
+        const double Ypp = (Y[n + 1] - 2.0 * Y[n] + Y[n - 1]) / dt2 + (SY[n + 1] - SY[n - 1]) / (2.0 * cn->dt);
         const double R_cross_Dpp = kR * (std::cos(theta[n]) * Ypp - std::sin(theta[n]) * Xpp);
         worst = std::max(worst, std::abs(R_cross_Dpp - lhs_force[n]));
         scale = std::max(scale, std::abs(R_cross_Dpp));
         frame_gap = std::max(frame_gap, std::abs(tau_orbit[n] - tau_frame[n]));
+        kick_max = std::max(kick_max, std::abs(kick[n]));
     }
-    std::cout << "  max |R x D''| = " << scale << ", max |R x (F1 + F2) - R x D''| = " << worst
-              << "; centre-of-mass torque differs from the frame's by up to " << frame_gap << "\n";
-    require(scale > 0.0 && worst < 1e-2 * scale, "Ehrenfest: (R x D'')_z != (R x F1)_z + tau2");
+    std::cout << "  max |R x D''| = " << scale << ", max |R x (F1 + F2 - P_abs) - R x D''| = " << worst
+              << ", max |R x P_abs| = " << kick_max << "; centre-of-mass torque differs from the frame's by up to "
+              << frame_gap << "\n";
+    require(scale > 0.0 && worst < 1e-2 * scale, "Ehrenfest: (R x D'')_z != (R x (F1 - P_abs))_z + tau2");
+    if (absorption)
+        require(kick_max > 20.0 * worst, "Fixture: the sinks take too little momentum to test it");
     // M2/M = 1/2 here: the sloshing dipole makes the two torques differ by about (M2/M) |R x D''|.
     require(frame_gap > 0.1 * (cn->M2 / M) * scale, "The centre-of-mass correction is missing");
 }
+
+void orbit_torque_no_sinks() { orbit_torque_follows_the_cloud(false); }
+void orbit_torque_with_sinks() { orbit_torque_follows_the_cloud(true); }
 
 // Evolving orbit in the primary frame: the primary stays at the origin, the companion at R,
 // and the separation follows the GW decay and the cloud's power as in the COM frame.
@@ -319,7 +337,8 @@ int main()
     return test::run_all(std::pair{"interior dipole cancels", &interior_dipole_cancels},
                          std::pair{"cloud does not drift", &cloud_does_not_drift},
                          std::pair{"self-gravity in a binary", &self_gravity_in_binary},
-                         std::pair{"orbit torque follows the cloud", &orbit_torque_follows_the_cloud},
+                         std::pair{"orbit torque follows the cloud", &orbit_torque_no_sinks},
+                         std::pair{"absorbed momentum follows the cloud", &orbit_torque_with_sinks},
                          std::pair{"orbit evolves", &orbit_evolves},
                          std::pair{"config validation", &config_validation});
 }
