@@ -212,6 +212,97 @@ double CrankNicolsonModes::step_binary_power(const Eigen::VectorXcd &psi_old, do
     return total * (uniform_grid ? dr : 1.0);
 }
 
+void CrankNicolsonModes::cloud_moment(const Eigen::VectorXcd &psi, int n, double theta_shift, double &radial,
+                                      double &tangential) const
+{
+    // The companion's L = 1 term is -mu M2 r (R^.r^) / R^2: its angular factor, summed with the pair
+    // phases, is -R^.r^ for every pair. With r^n as the radial profile the sum is -R^.<r^ r^n>, and
+    // its derivative in the companion's angle (i m_* on each phase) is -t^.<r^ r^n>.
+    const int last = std::min(idx_ex, Nr - 2);
+    const double strength = potential_state.strength;
+    const int blocks = static_cast<int>(active_list.size());
+    std::vector<double> sums_r(blocks, 0.0), sums_t(blocks, 0.0);
+#pragma omp parallel for schedule(dynamic) if (blocks >= 8)
+    for (int b = 0; b < blocks; ++b)
+    {
+        const int j = active_list[b];
+        const dcomplex *psi_j = psi.data() + static_cast<Eigen::Index>(j) * Nr;
+        for (std::size_t p = row_pair_start[j]; p < row_pair_start[j + 1]; ++p)
+        {
+            double weight = 0.0;
+            for (const auto &term : mode_pairs[p].terms)
+                if (term.l_star == 1)
+                    weight += term.weight;
+            if (weight == 0.0)
+                continue;
+            const dcomplex *psi_k = psi.data() + static_cast<Eigen::Index>(mode_pairs[p].col_mode) * Nr;
+            dcomplex moment = 0.0;
+            for (int i = 1; i <= last; ++i)
+            {
+                const double profile = std::pow(r[i], n) * (uniform_grid ? 1.0 : node_weight[i]);
+                moment += std::conj(psi_j[i]) * (profile * psi_k[i]);
+            }
+            const double m_star = static_cast<double>(mode_pairs[p].m_star);
+            const double parity = mode_pairs[p].m_star % 2 == 0 ? 1.0 : -1.0;
+            // pair_phase = strength exp(i m_* theta); the companion sits at theta + pi (parity).
+            const dcomplex angular =
+                parity * weight * (pair_phase[p] / strength) * std::exp(I * m_star * theta_shift) * moment;
+            sums_r[b] += angular.real();
+            sums_t[b] += (I * m_star * angular).real();
+        }
+    }
+    double total_r = 0.0, total_t = 0.0;
+    for (int b = 0; b < blocks; ++b)
+    {
+        total_r += sums_r[b];
+        total_t += sums_t[b];
+    }
+    const double measure = uniform_grid ? dr : 1.0;
+    radial = -mu * total_r * measure;
+    tangential = -mu * total_t * measure;
+}
+
+double CrankNicolsonModes::binary_torque(const Eigen::VectorXcd &psi) const
+{
+    // step_binary_power without Omega_z: sum of Re(i m_* <psi_j|V_p psi_k>) inside r_ex.
+    const std::size_t inner = Nr - 2;
+    const int last = std::min(idx_ex, Nr - 2);
+    const int blocks = static_cast<int>(active_list.size());
+    std::vector<double> sums(blocks, 0.0);
+#pragma omp parallel for schedule(dynamic) if (blocks >= 8)
+    for (int b = 0; b < blocks; ++b)
+    {
+        const int j = active_list[b];
+        const dcomplex *psi_j = psi.data() + static_cast<Eigen::Index>(j) * Nr;
+        for (std::size_t p = row_pair_start[j]; p < row_pair_start[j + 1]; ++p)
+        {
+            const dcomplex *psi_k = psi.data() + static_cast<Eigen::Index>(mode_pairs[p].col_mode) * Nr;
+            const double *c = coupling_eff.data() + p * inner - 1;
+            const double *weight = uniform_grid ? nullptr : node_weight.data();
+            dcomplex psi_V = 0.0;
+            for (int i = 1; i <= last; ++i)
+                psi_V += std::conj(psi_j[i]) * ((weight ? c[i] * weight[i] : c[i]) * psi_k[i]);
+            sums[b] += (I * static_cast<double>(mode_pairs[p].m_star) * pair_phase[p] * psi_V).real();
+        }
+    }
+    double total = 0.0;
+    for (int b = 0; b < blocks; ++b)
+        total += sums[b];
+    return total * (uniform_grid ? dr : 1.0);
+}
+
+double CrankNicolsonModes::primary_frame_orbit_torque(const Eigen::VectorXcd &psi) const
+{
+    // The companion's weight multiplies its potential and the fictitious field alike.
+    const double a1 = potential_state.ramp * M2 / (R2 * R2);
+    double radial = 0.0, dipole_t = 0.0, pull_t = 0.0;
+    cloud_moment(psi, 1, 0.0, radial, dipole_t);
+    cloud_moment(psi, -2, 0.0, radial, pull_t);
+    const double tau2 = binary_torque(psi) - a1 * dipole_t; // companion only
+    const double R_cross_F1 = -M1 * R2 * pull_t;            // (R x F1)_z, F1 = -M1 mu <r^/r^2>
+    return (M1 * tau2 - M2 * R_cross_F1) / (M1 + M2);
+}
+
 double CrankNicolsonModes::cloud_Lz(const Eigen::VectorXcd &state) const
 {
     double total = 0.0;

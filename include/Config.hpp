@@ -73,7 +73,7 @@ struct Config
     double spin_1 = 0.0; ///< Initial dimensionless spin of the primary along +z (default 0; atom.a stays informational).
     double spin_2 = 0.0; ///< Initial dimensionless spin of the companion along +z (default 0).
     /// Reference frame: "com" (centre of mass, default) or "primary" (origin on the primary, which falls
-    /// freely in the companion's field; needs evolve_orbit = false).
+    /// freely in the companion's field; the orbit can evolve, except with self-gravity).
     std::string frame = "com";
     /// @}
 
@@ -205,8 +205,6 @@ inline Config load_config(const std::string &filename)
     c.frame = tbl["binary"]["frame"].value_or(std::string("com"));
     if (c.frame != "com" && c.frame != "primary")
         throw std::invalid_argument("binary.frame must be \"com\" or \"primary\"");
-    if (c.frame == "primary" && c.evolve_orbit)
-        throw std::invalid_argument("binary.frame = \"primary\" holds the binary fixed: set simulation.evolve_orbit = false");
     c.dipole_absorption = tbl["simulation"]["dipole_absorption"].value_or(false);
     c.energy_reference = tbl["simulation"]["energy_reference"].value_or(true);
     if (c.dipole_absorption && !c.absorption)
@@ -299,6 +297,8 @@ inline Config load_config(const std::string &filename)
         if (c.self_gravity && c.secondary_potential && c.frame != "primary")
             throw std::invalid_argument("self_gravity needs the hole at the origin: binary.frame = \"primary\" "
                                         "(fixed binary), or an isolated hole (binary.q = 0)");
+        if (c.self_gravity && c.secondary_potential && c.evolve_orbit)
+            throw std::invalid_argument("self_gravity in a binary needs a fixed orbit: set simulation.evolve_orbit = false");
     }
 
     if (tbl.contains("pruning") && tbl["pruning"].is_table())

@@ -1,6 +1,7 @@
 // Primary-centred frame of a fixed binary ([binary] frame = "primary"): the
 // fictitious free-fall field cancels the companion's interior dipole, a cloud
-// at rest on the primary does not drift, self-gravity runs in it, and the
+// at rest on the primary does not drift, self-gravity runs in it, the torque
+// the orbit loses follows the cloud's motion, the orbit evolves, and the
 // configuration is validated.
 #include "Config.hpp"
 #include "CrankNicolsonModes.hpp"
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 using test::close;
 using test::require;
@@ -185,11 +187,104 @@ void self_gravity_in_binary()
     {
         auto cn = make_binary(201, 80.0, 1.0, 2, true, false);
         cn->evolve_orbit = true;
+        cn->enable_self_gravity(options);
         cn->set_initial_state_full(hydrogen_1s(*cn));
         bool threw = false;
         try { cn->initialize(); } catch (const std::invalid_argument &) { threw = true; }
-        require(threw, "The primary frame accepted an evolving orbit");
+        require(threw, "Self-gravity accepted an evolving orbit");
     }
+}
+
+/// 1s plus a little 2p(m = +1) and 2p(m = -1): a dipole that turns at E_2p - E_1s, not with the binary.
+Eigen::VectorXcd sloshing_cloud(const CrankNicolsonModes &cn)
+{
+    Eigen::VectorXcd psi = hydrogen_1s(cn);
+    const int up = mode_index(cn, 1, 1), down = mode_index(cn, 1, -1);
+    const double a = 1.0 / (kMu * kMu); // Bohr radius
+    for (int i = 1; i < cn.Nr - 1; ++i)
+    {
+        const double u = cn.r[i] * cn.r[i] / (a * a) * std::exp(-cn.r[i] / (2.0 * a)) * std::sqrt(1.0 / a) / 4.9;
+        psi[up * cn.Nr + i] += 0.3 * u;
+        psi[down * cn.Nr + i] += std::polar(0.15, 0.7) * u;
+    }
+    double n2 = 0.0;
+    for (int k = 0; k < psi.size(); ++k)
+        n2 += cn.node_weight[k % cn.Nr] * std::norm(psi[k]);
+    return psi / std::sqrt(n2);
+}
+
+// The torque of the holes on the cloud about the centre of mass rests on the cloud's forces:
+// F2 enters through (R x F2)_z = tau2 and F1 = -M1 mu <r^/r^2>. Ehrenfest checks both: the
+// mass dipole D = mu <r> obeys D'' = F1 + F2 - m a1 (the frame's field), so
+// (R x D'')_z = (R x F1)_z + tau2 at every step, for a cloud whose dipole does not co-rotate.
+void orbit_torque_follows_the_cloud()
+{
+    test::ScratchDir dir("ehrenfest");
+    const int steps = 400;
+    auto cn = make_binary(1201, 120.0, 0.5, 3, true, false);
+    start(*cn, sloshing_cloud(*cn), steps);
+    const double M = cn->M1 + cn->M2, a1 = cn->M2 / (kR * kR);
+    std::vector<double> X, Y, theta, lhs_force, tau_orbit, tau_frame;
+    for (int s = 2; s <= steps + 1; ++s)
+    {
+        cn->step(s);
+        // Dipole on fixed axes: the companion's direction and its tangent at theta = 0.
+        double x = 0.0, y = 0.0, radial = 0.0, dipole_t = 0.0, pull_t = 0.0;
+        cn->cloud_moment(cn->psi, 1, -cn->theta, x, y);
+        cn->cloud_moment(cn->psi, 1, 0.0, radial, dipole_t);
+        cn->cloud_moment(cn->psi, -2, 0.0, radial, pull_t);
+        const double tau2 = cn->binary_torque(cn->psi) - a1 * dipole_t;
+        X.push_back(x);
+        Y.push_back(y);
+        theta.push_back(cn->theta);
+        lhs_force.push_back(-cn->M1 * kR * pull_t + tau2);
+        tau_orbit.push_back(cn->primary_frame_orbit_torque(cn->psi));
+        tau_frame.push_back(cn->binary_torque(cn->psi));
+    }
+    double worst = 0.0, scale = 0.0, frame_gap = 0.0;
+    for (std::size_t n = 1; n + 1 < X.size(); ++n)
+    {
+        const double dt2 = cn->dt * cn->dt;
+        const double Xpp = (X[n + 1] - 2.0 * X[n] + X[n - 1]) / dt2, Ypp = (Y[n + 1] - 2.0 * Y[n] + Y[n - 1]) / dt2;
+        const double R_cross_Dpp = kR * (std::cos(theta[n]) * Ypp - std::sin(theta[n]) * Xpp);
+        worst = std::max(worst, std::abs(R_cross_Dpp - lhs_force[n]));
+        scale = std::max(scale, std::abs(R_cross_Dpp));
+        frame_gap = std::max(frame_gap, std::abs(tau_orbit[n] - tau_frame[n]));
+    }
+    std::cout << "  max |R x D''| = " << scale << ", max |R x (F1 + F2) - R x D''| = " << worst
+              << "; centre-of-mass torque differs from the frame's by up to " << frame_gap << "\n";
+    require(scale > 0.0 && worst < 1e-2 * scale, "Ehrenfest: (R x D'')_z != (R x F1)_z + tau2");
+    // M2/M = 1/2 here: the sloshing dipole makes the two torques differ by about (M2/M) |R x D''|.
+    require(frame_gap > 0.1 * (cn->M2 / M) * scale, "The centre-of-mass correction is missing");
+}
+
+// Evolving orbit in the primary frame: the primary stays at the origin, the companion at R,
+// and the separation follows the GW decay and the cloud's power as in the COM frame.
+void orbit_evolves()
+{
+    test::ScratchDir dir("evolve");
+    std::ofstream("fixture.toml") << "# primary-frame fixture\n";
+    // Tight binary so the GW decay shows over a few periods; tiny cloud power (M_c small).
+    const double R0 = 20.0, q = 1.0;
+    auto cn = std::make_unique<CrankNicolsonModes>(401, 40.0, 0.5, 0.0, 2, kMu, 1e-6, q, 0.0, R0, false, false, 1000,
+                                                   0.0, 2.0, "fixture.toml");
+    cn->evolve_orbit = true;
+    cn->orbit_ramp_periods = 0.0;
+    cn->configure_primary_frame();
+    const int steps = 200;
+    start(*cn, 1e-4 * hydrogen_1s(*cn), steps); // a faint cloud: the decay is the vacuum one
+    for (int s = 2; s <= steps + 1; ++s)
+    {
+        cn->step(s);
+        require(cn->R1 == 0.0 && cn->R2 == cn->R, "The primary left the origin");
+    }
+    const double t = cn->t(steps + 1);
+    // Vacuum circular inspiral: R^4 = R0^4 - (256/5) M1 M2 (M1 + M2) t.
+    const double expected = std::pow(std::pow(R0, 4) - 256.0 / 5.0 * 1.0 * q * (1.0 + q) * t, 0.25);
+    std::cout << "  R: " << R0 << " -> " << cn->R << " (vacuum " << expected << ")\n";
+    require(cn->R < R0 - 1e-3, "The orbit did not evolve");
+    require(std::abs(cn->R - expected) < 2e-2 * (R0 - expected), "The separation does not follow the GW decay");
+    require(std::abs(cn->Omega - std::sqrt((1.0 + q) / std::pow(cn->R, 3))) < 1e-12, "Omega does not follow R");
 }
 
 bool loads(const std::string &text)
@@ -208,8 +303,10 @@ void config_validation()
     require(load_config("config.toml").frame == "com", "Default frame is not the centre of mass");
     require(loads(base + "frame = \"primary\"\n"), "frame = primary rejected");
     require(!loads(base + "frame = \"secondary\"\n"), "Unknown frame accepted");
-    require(!loads(base + "frame = \"primary\"\n[simulation]\nevolve_orbit = true\n"),
-            "frame = primary accepted evolve_orbit");
+    require(loads(base + "frame = \"primary\"\n[simulation]\nevolve_orbit = true\n"),
+            "frame = primary rejected evolve_orbit");
+    require(!loads(base + "frame = \"primary\"\n[simulation]\nevolve_orbit = true\n[self_gravity]\nenabled = true\n"),
+            "Self-gravity accepted an evolving orbit");
     require(!loads(base + "[self_gravity]\nenabled = true\n"), "Self-gravity accepted in the COM frame");
     require(loads(base + "frame = \"primary\"\n[self_gravity]\nenabled = true\n"),
             "Self-gravity rejected in the primary frame");
@@ -222,5 +319,7 @@ int main()
     return test::run_all(std::pair{"interior dipole cancels", &interior_dipole_cancels},
                          std::pair{"cloud does not drift", &cloud_does_not_drift},
                          std::pair{"self-gravity in a binary", &self_gravity_in_binary},
+                         std::pair{"orbit torque follows the cloud", &orbit_torque_follows_the_cloud},
+                         std::pair{"orbit evolves", &orbit_evolves},
                          std::pair{"config validation", &config_validation});
 }

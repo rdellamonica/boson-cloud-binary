@@ -385,19 +385,42 @@ public:
     /**
      * @brief Put the origin on the primary instead of the centre of mass.
      *
-     * Call before initialize(), on a fixed orbit (evolve_orbit = false). The
-     * primary sits at the origin (R1 = 0) and the companion at R2 = R, at
+     * Call before initialize(). The primary sits at the origin (R1 = 0) and the companion at R2 = R, at
      * angle theta + pi as before. The frame falls freely with the primary, so
      * the fictitious uniform field mu a1.x, a1 = (companion weight) q M1 / R^2
      * towards the companion, joins the companion's dipolar (L = 1) term: inside
      * r < R the two cancel, outside the L = 1 profile is q/(1+q) (R/r^2 - r/R^2).
      * The field follows the companion's ramp weight (s^2 by default, which is
      * also the COM-frame primary's centripetal acceleration).
+     * With evolve_orbit the orbit follows the torque about the centre of mass
+     * (primary_frame_orbit_torque()) and the primary stays at the origin;
+     * self-gravity still needs a fixed orbit.
      * @throws std::logic_error after initialize() or for an isolated hole.
      */
     void configure_primary_frame();
     /// True after configure_primary_frame().
     bool is_primary_frame() const { return primary_frame; }
+    /**
+     * @brief Moment @f$\mu\langle\hat r\, r^n\rangle@f$ of the cloud inside @c r_ex, projected on the
+     * companion's direction @f$\hat R@f$ (@p radial) and on @f$\hat t = \partial_\theta\hat R@f$
+     * (@p tangential), with the companion's angle rotated by @p theta_shift from that of V.
+     * n = 1 is the mass dipole; n = -2 gives the primary's pull, -M1 times it.
+     */
+    void cloud_moment(const Eigen::VectorXcd &psi, int n, double theta_shift, double &radial, double &tangential) const;
+    /// Torque <dV/dtheta> of the binary potential on @p psi (the frame's potential, about the origin).
+    double binary_torque(const Eigen::VectorXcd &psi) const;
+    /**
+     * @brief Primary frame: torque of the holes on the cloud about the centre of mass, which the orbit loses.
+     *
+     * With the cloud's forces F1 (primary) and F2 (companion), and x1 = -(M2/M) R,
+     *   tau_com = (x1 + r) x (F1 + F2) = tau2 + x1 x (F1 + F2) = (M1/M) tau2 - (M2/M) (R x F1)_z,
+     * since F1 is central about the primary and (R x F2)_z = tau2 for a potential of r - R.
+     * tau2 is the frame's torque minus that of the fictitious field, a1 times the tangential
+     * dipole, and F1 = -M1 mu <r^ / r^2>. Momentum the sinks take is left out (as for the
+     * dipolar sinks in the COM frame). For a cloud at rest relative to the binary it equals
+     * the frame's torque.
+     */
+    double primary_frame_orbit_torque(const Eigen::VectorXcd &psi) const;
 
     /// @name Operators
     /// @{

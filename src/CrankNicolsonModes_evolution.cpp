@@ -78,8 +78,17 @@ void CrankNicolsonModes::update_time_dependent_increment(double orbit_dt)
 
     const double Mtot_new = M1 + M2;
 
-    R1 = M2 / Mtot_new * R;
-    R2 = M1 / Mtot_new * R;
+    if (primary_frame)
+    {
+        // The origin stays on the primary.
+        R1 = 0.0;
+        R2 = R;
+    }
+    else
+    {
+        R1 = M2 / Mtot_new * R;
+        R2 = M1 / Mtot_new * R;
+    }
 
     Omega = std::sqrt(Mtot_new / std::pow(R, 3));
 

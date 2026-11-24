@@ -19,6 +19,8 @@ constexpr double r_ex = 40.0;
 bool stretched_and_pruned = false;
 /// Runs made by make_solver absorb from the first step, with the dipolar channels and spinning holes.
 bool dipolar = false;
+/// Runs made by make_solver put the origin on the primary.
+bool primary = false;
 
 std::unique_ptr<CrankNicolsonModes> make_solver()
 {
@@ -35,6 +37,8 @@ std::unique_ptr<CrankNicolsonModes> make_solver()
         cn->dt = cn->P / 32;
     }
     cn->set_power_average_orbits(1.0);
+    if (primary)
+        cn->configure_primary_frame();
     if (stretched_and_pruned) {
         RadialGridSpec spec;
         spec.type = "stretched";
@@ -176,6 +180,19 @@ void resume_with_dipolar_absorption()
                 std::string(name) + " deviates after reconstruction from diagnostics");
 }
 
+void resume_evolving_orbit_primary_frame()
+{
+    test::ScratchDir dir("primary_resume");
+    primary = dipolar = true; // no startup ramp: the orbit moves from the first steps
+    const fs::path reference = new_run("reference", 41);
+    const fs::path interrupted = new_run("interrupted", 25);
+    resume_run(interrupted, 41);
+    primary = dipolar = false;
+    require_identical(reference, interrupted);
+    const auto R = test::read_rows(reference / "R_orb.txt");
+    require(R.back()[0] != R.front()[0], "The orbit did not evolve in the primary frame");
+}
+
 void resume_run_without_mass_budget()
 {
     // Runs written before mass_budget.txt existed still resume, and keep
@@ -276,6 +293,7 @@ int main()
     omp_set_num_threads(2);
     Eigen::setNbThreads(2);
     return test::run_all(std::pair{"exact resume from checkpoint", &exact_resume_from_checkpoint},
+                         std::pair{"resume evolving orbit in the primary frame", &resume_evolving_orbit_primary_frame},
                          std::pair{"exact resume, stretched grid and pruning", &exact_resume_stretched_and_pruned},
                          std::pair{"exact resume with dipolar absorption", &resume_with_dipolar_absorption},
                          std::pair{"resume a run without mass_budget.txt", &resume_run_without_mass_budget},

@@ -215,7 +215,7 @@ Every key is optional; the defaults are in [`include/Config.hpp`](include/Config
 | | `type` | `"uniform"` (default) or `"stretched"`: fine spacing where the cloud lives, coarser outside. See [Stretched radial grid](#stretched-radial-grid) |
 | | `r_core`, `stretch`, `transition` | Stretched grid only: radius of the refined region (default `4 n^2 / mu^2`), outer-to-inner spacing ratio (default 4) and width of the change (default `r_core / 4`) |
 | `[binary]` | `q`, `R`, `counter` | Mass ratio `M2/M1`, initial separation, counter-rotation |
-| | `frame` | `"com"` (default): origin at the centre of mass, primary at `q R / (1 + q)`, companion at `R / (1 + q)`. `"primary"`: origin on the primary, companion at distance `R` (same orbital phase), for a fixed orbit only (`evolve_orbit = false`). The frame falls freely with the primary, so the cloud also feels the fictitious uniform field `mu a1 . x`, `a1 = q M1 / R^2` towards the companion (times the companion's ramp weight); it cancels the companion's interior dipole (`L = 1`) term, leaving the tidal field. It grows linearly with `r`: the solver prints `mu a1 r` at `r_ex` and `L` against the cloud's binding energy. Self-gravity in a binary needs this frame. A lone hole (`secondary_potential = false`) sits at the origin. Resume with the frame the run was started in |
+| | `frame` | `"com"` (default): origin at the centre of mass, primary at `q R / (1 + q)`, companion at `R / (1 + q)`. `"primary"`: origin on the primary, companion at distance `R` (same orbital phase); the orbit can evolve (`evolve_orbit = true`) except with self-gravity. The frame falls freely with the primary, so the cloud also feels the fictitious uniform field `mu a1 . x`, `a1 = q M1 / R^2` towards the companion (times the companion's ramp weight); it cancels the companion's interior dipole (`L = 1`) term, leaving the tidal field. It grows linearly with `r`: the solver prints `mu a1 r` at `r_ex` and `L` against the cloud's binding energy. Self-gravity in a binary needs this frame. A lone hole (`secondary_potential = false`) sits at the origin. Resume with the frame the run was started in |
 | | `spin_1`, `spin_2` | Initial dimensionless spins `chi_a = J_a / M_a^2` of the two holes along `+z` of the simulation frame, in `[-1, 1]` (default 0). The orbit lies in the `xy` plane and `counter` reverses its sense, not the spins. They set the horizon area and the dipolar rates |
 | `[atom]` | `mu`, `M_c` | Boson mass and cloud mass (`n, l, m` are used by the initial-state scripts) |
 | `[simulation]` | `dt` | Timestep during the startup ramp (and always on a fixed orbit); if omitted, the initial period `P0` divided by `steps_per_period` |
@@ -451,7 +451,7 @@ coefficient I_G = 0.0914 (0.143 without recoil) of Foster & Rodd
 (arXiv:2611.18833), energy and norm conservation, and bitwise resume.
 
 **Primary-centred frame.** With `binary.frame = "primary"` the primary sits at
-the origin (R1 = 0, R2 = R) on a fixed orbit. The frame accelerates with the
+the origin (R1 = 0, R2 = R). The frame accelerates with the
 primary, which falls freely in the companion's field, so the cloud feels the
 fictitious potential mu a1 . x with a1 = w q M1 / R^2 towards the companion,
 w the companion's ramp weight (s^2 by default, which is also the centripetal
@@ -462,11 +462,32 @@ opposite sign, so the companion's L = 1 profile becomes q/(1+q) (R/r^2 - r/R^2)
 outside r = R and zero inside: the cloud about the primary feels the tidal
 field and higher multipoles only. The sinks sit at the origin and at R, with the
 companion's dipolar kernels boosted by its relative velocity Omega R. The
-self-gravity recoil (the cloud's pull on the hole) adds to this field. `p_bin`,
-the torques and the L_z budget are those of this frame (about the primary).
-The test `primary_frame` checks the cancellation and that a 1s cloud on the
+self-gravity recoil (the cloud's pull on the hole) adds to this field. The
+L_z budget and the torques in it are those of this frame (about the primary).
+
+`p_bin` is the power the orbit loses, as in the COM frame: Omega_z times the
+torque of the two holes on the cloud about the centre of mass. The primary's
+force F1 is central about the origin, and the companion's satisfies
+(R x F2)_z = tau2 (its potential depends on r - R), so with x1 = -(M2/M) R
+
+    tau_com = tau2 + x1 x (F1 + F2) = (M1/M) tau2 - (M2/M) (R x F1)_z,
+
+where tau2 is the frame's torque minus that of the fictitious field (a1 times
+the cloud's mass dipole along the orbit's tangent) and F1 = -M1 mu <r^/r^2>.
+For a cloud at rest relative to the binary this equals the frame's torque, so
+the two differ only while the cloud's dipole moves on its own (a sloshing 2p,
+the 2s from the ramp); the difference is then about (M2/M) |R x D''|. The
+sinks' absorbed L_z about the primary is credited as before; the momentum they
+absorb is left out, as for the dipolar sinks in the COM frame. With
+`evolve_orbit = true` the separation follows this power and the GW decay with
+the primary kept at the origin, and Omega, dt and the fictitious field follow R.
+Self-gravity still needs a fixed orbit.
+The test `primary_frame` checks the cancellation, that a 1s cloud on the
 primary is not polarised (its l = 1 share stays 5e-6 of the share it gets
-without the fictitious field).
+without the fictitious field), Ehrenfest's theorem for the forces above,
+(R x D'')_z = (R x F1)_z + tau2, on a sloshing 1s + 2p cloud (to 5e-4), and
+the vacuum inspiral; `restart` resumes an evolving primary-frame orbit
+bitwise.
 
 **Mode pruning.** Every pair of modes is coupled by the binary's multipoles, so
 a step costs roughly the square of the number of modes. With a `[pruning]` table

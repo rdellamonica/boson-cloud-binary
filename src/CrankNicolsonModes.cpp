@@ -88,9 +88,6 @@ void CrankNicolsonModes::configure_primary_frame()
 
 void CrankNicolsonModes::initialize()
 {
-    if (primary_frame && evolve_orbit)
-        throw std::invalid_argument("The primary frame holds the binary fixed: evolve_orbit must be false");
-
     if (dipole_absorption && !absorption)
         throw std::invalid_argument("dipole_absorption needs absorption");
     if (dipole_absorption && l_max < 1)
@@ -338,7 +335,13 @@ void CrankNicolsonModes::step(int step_id)
     // exactly, psi_mid = (psi_n + phi) / 2 (E_ref drops out of L_z and norms), so this torque minus the
     // sinks' absorbed L_z (also on psi_mid) is exactly the field's discrete Delta L_z / dt.
     if (!isolated_black_hole)
-        p_bin_step = step_binary_power(step_midpoint(), 0.0);
+    {
+        // Primary frame: the orbit loses the torque about the centre of mass, not about the primary.
+        if (primary_frame)
+            p_bin_step = (counter ? -1.0 : 1.0) * potential_state.Omega * primary_frame_orbit_torque(step_midpoint());
+        else
+            p_bin_step = step_binary_power(step_midpoint(), 0.0);
+    }
 
     // Exact L_z budget of the cloud inside r_ex for this step (same midpoint identity).
     if (Lz_budget_file.is_open())

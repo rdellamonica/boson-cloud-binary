@@ -677,7 +677,7 @@ def no_companion(cfg):
 
 
 def primary_frame(cfg):
-    """True for binary.frame = "primary": the origin sits on the primary (fixed orbit), the
+    """True for binary.frame = "primary": the origin sits on the primary, the
     companion at R, and a lone hole at the origin."""
     return str((cfg.get("binary", {}) or {}).get("frame", "com")) == "primary"
 
