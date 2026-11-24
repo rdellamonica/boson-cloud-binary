@@ -232,6 +232,19 @@ public:
     int active_mode_count() const;
     /// Whether mode @p j is currently evolved.
     bool mode_is_active(int j) const { return active_modes[j] != 0; }
+    /// The outgoing flux each mode would carry, driven by the active modes holding more than
+    /// prune_tolerance of the norm (all of them without pruning): the estimate pruning uses
+    /// (mode_ionization_flux()), with the binary's and the cloud's own couplings. Units of
+    /// extraction_flux(). Call after initialize().
+    /// @p binary and @p self_gravity select the channels; @p diagonal_frequencies takes each source's
+    /// frequency from its own block of H (pruning uses its row of H psi, which the other modes' couplings shift).
+    std::vector<double> predicted_ionization_flux(bool binary = true, bool self_gravity = true,
+                                                  bool diagonal_frequencies = false)
+    {
+        return mode_ionization_flux(binary, self_gravity, diagonal_frequencies);
+    }
+    /// Flux of each mode through r_ex now, Im(conj U dU/dr) (set by run()).
+    std::vector<double> extraction_flux() { return get_flux(psi); }
     /// Cloud mass removed so far by switching modes off.
     double pruned_mass() const { return pruned_mass_total; }
     /// Mass absorbed so far by black hole @p body (1 or 2), whether or not the orbit evolves.
@@ -602,7 +615,25 @@ private:
      * energy, normalised to unit amplitude at infinity (golden rule). Sources
      * at different energies add incoherently.
      */
-    std::vector<double> mode_ionization_flux();
+    std::vector<double> mode_ionization_flux(bool binary = true, bool self_gravity = true, bool diagonal = false);
+    /**
+     * @brief Regular continuum solution of angular momentum @p l at energy @p E in the monopole
+     *        @p V0, into @p phi; returns its amplitude at infinity (0 if the box edge is still
+     *        classically forbidden), so phi / amplitude has unit amplitude there.
+     */
+    double continuum_wave(int l, double E, const std::vector<double> &V0, std::vector<double> &phi) const;
+    /**
+     * @brief Self-gravity's share of mode_ionization_flux(): the cross terms of the cloud's potential.
+     *
+     * The part of W from @f$\bar U_a U_b@f$ turns at @f$\omega_b-\omega_a@f$; acting on
+     * mode k it drives mode j at @f$E=\omega_k+\omega_b-\omega_a@f$, which radiates above zero
+     * (the outgoing waves of the gravitational Auger process). a, b, k run over the active
+     * modes holding more than @c sg_flux_source_share of the norm.
+     */
+    void add_self_gravity_ionization_flux(const std::vector<double> &omega, const std::vector<double> &share,
+                                          const std::vector<double> &V0, std::vector<double> &flux);
+    /// Norm share above which a mode is a source of the self-gravity flux estimate.
+    static constexpr double sg_flux_source_share = 1e-4;
     /**
      * @brief Update the active set; return true if it changed.
      * @param horizon Time until the next check.
@@ -917,7 +948,14 @@ private:
     struct SgDensityTerm { int j, k; double gaunt; }; ///< gaunt * conj(U_j) U_k in n_LM.
     std::vector<std::vector<SgDensityTerm>> sg_density_terms; ///< Per multipole.
     struct SgPairTerm { int multipole; double gaunt; bool conjugate; double sign; };
-    std::vector<std::vector<SgPairTerm>> sg_pair_terms; ///< Per entry of mode_pairs.
+    std::vector<std::vector<SgPairTerm>> sg_pair_terms; ///< Per entry of mode_pairs (the active pairs).
+    std::vector<std::vector<SgPairTerm>> sg_all_pair_terms; ///< Per entry of all_mode_pairs.
+    std::vector<int> all_pair_index;                  ///< Position of (j, k) in all_mode_pairs, at j * n_modes + k, or -1.
+    bool sg_tables_ready = false;
+    /// sg_pair_terms for the current mode_pairs.
+    void sg_map_pairs();
+    /// After the active set changed: the self-gravity profiles on the new pairs (pruning).
+    void sg_apply_active_set();
     std::vector<double> sg_inner_ratio, sg_outer_ratio; ///< (r_i-1/r_i)^(L+1) and (r_i/r_i+1)^L, indexed L*Nr+i.
     std::vector<Eigen::VectorXcd> sg_phi;             ///< Phi_LM of the last density (recoil included).
     std::vector<dcomplex> sg_profile;                 ///< Self-gravity coupling in H now, indexed p*(Nr-2)+i-1.

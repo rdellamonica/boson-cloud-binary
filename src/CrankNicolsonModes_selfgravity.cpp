@@ -59,9 +59,6 @@ void CrankNicolsonModes::build_self_gravity_tables()
                                     "(fixed binary), binary.q = 0, or secondary_potential = false with the hole at x = 0");
     if (primary_frame && evolve_orbit)
         throw std::invalid_argument("Self-gravity in a binary needs a fixed orbit (evolve_orbit = false)");
-    if (pruning_enabled())
-        throw std::invalid_argument("Self-gravity needs every mode: the Auger partners hold a tiny share of the "
-                                    "norm. Remove [pruning] or set enabled = false");
     sg_L = sg.l_max < 0 ? 2 * l_max : std::min(sg.l_max, 2 * l_max);
 
     sg_multipoles.clear();
@@ -88,11 +85,13 @@ void CrankNicolsonModes::build_self_gravity_tables()
             }
     }
 
-    // W_jk = mu sum_L G(l_j m_j; L, m_j - m_k; l_k m_k) Phi_{L, m_j - m_k}, on the pairs of the operator.
-    std::vector<int> pair_of(static_cast<std::size_t>(n_modes) * n_modes, -1);
-    for (std::size_t p = 0; p < mode_pairs.size(); ++p)
-        pair_of[mode_pairs[p].row_mode * n_modes + mode_pairs[p].col_mode] = static_cast<int>(p);
-    sg_pair_terms.assign(mode_pairs.size(), {});
+    // W_jk = mu sum_L G(l_j m_j; L, m_j - m_k; l_k m_k) Phi_{L, m_j - m_k}, for every coupled pair of
+    // modes (all_mode_pairs: the binary's multipoles reach L = l_j + l_k, so they hold every pair the
+    // cloud's multipoles couple). The operator uses the active pairs (sg_map_pairs()); pruning uses all.
+    all_pair_index.assign(static_cast<std::size_t>(n_modes) * n_modes, -1);
+    for (std::size_t p = 0; p < all_mode_pairs.size(); ++p)
+        all_pair_index[all_mode_pairs[p].row_mode * n_modes + all_mode_pairs[p].col_mode] = static_cast<int>(p);
+    sg_all_pair_terms.assign(all_mode_pairs.size(), {});
     for (int j = 0; j < n_modes; ++j)
         for (int k = 0; k < n_modes; ++k)
         {
@@ -102,13 +101,14 @@ void CrankNicolsonModes::build_self_gravity_tables()
                 const double g = gaunt(modes[j].l, modes[j].m, L, M, modes[k].l, modes[k].m);
                 if (g == 0.0)
                     continue;
-                const int p = pair_of[j * n_modes + k];
+                const int p = all_pair_index[j * n_modes + k];
                 if (p < 0)
-                    throw std::logic_error("Self-gravity coupling outside the operator's mode pairs");
+                    throw std::logic_error("Self-gravity coupling outside the binary's mode pairs");
                 const int a = sg_index[L * (sg_L + 1) + std::abs(M)];
-                sg_pair_terms[p].push_back({a, g, M < 0, (M < 0 && std::abs(M) % 2 != 0) ? -1.0 : 1.0});
+                sg_all_pair_terms[p].push_back({a, g, M < 0, (M < 0 && std::abs(M) % 2 != 0) ? -1.0 : 1.0});
             }
         }
+    sg_map_pairs();
 
     // Ratios for the Green's-function recursions, all <= 1.
     sg_inner_ratio.assign(static_cast<std::size_t>(sg_L + 1) * Nr, 0.0);
@@ -128,17 +128,46 @@ void CrankNicolsonModes::build_self_gravity_tables()
     sg_profile_now.assign(size, 0.0);
     sg_profile_prev.assign(size, 0.0);
     sg_have_prev = false;
+    sg_tables_ready = true;
 
     std::size_t density_terms = 0, pair_terms = 0;
     for (const auto &terms : sg_density_terms)
         density_terms += terms.size();
-    for (const auto &terms : sg_pair_terms)
+    for (const auto &terms : sg_all_pair_terms)
         pair_terms += terms.size();
     std::cout << "Self-gravity: " << sg_multipoles.size() << " multipoles up to L = " << sg_L << ", "
               << density_terms << " density terms, " << pair_terms << " coupling terms, recoil "
               << (sg.recoil ? "on" : "off") << ", " << (sg.iterated ? "iterated midpoint" : "extrapolated")
               << " potential" << (sg.ramp_time > 0.0 ? ", ramp over " + std::to_string(sg.ramp_time) : std::string())
               << std::endl;
+}
+
+void CrankNicolsonModes::sg_map_pairs()
+{
+    sg_pair_terms.assign(mode_pairs.size(), {});
+    for (std::size_t p = 0; p < mode_pairs.size(); ++p)
+    {
+        const int q = all_pair_index[mode_pairs[p].row_mode * n_modes + mode_pairs[p].col_mode];
+        if (q >= 0)
+            sg_pair_terms[p] = sg_all_pair_terms[static_cast<std::size_t>(q)];
+    }
+}
+
+void CrankNicolsonModes::sg_apply_active_set()
+{
+    if (!sg.enabled || !sg_tables_ready)
+        return;
+    // The profiles are indexed by the operator's pairs: rebuild W[psi^n-1] and W[psi^n] on the new ones.
+    sg_map_pairs();
+    if (sg_have_prev && sg_psi_prev.size() == psi.size())
+    {
+        sg_compute_potential(sg_psi_prev);
+        sg_fill_profile(sg_ramp(sg_t_prev), sg_profile_prev);
+    }
+    else
+        sg_profile_prev.assign(mode_pairs.size() * static_cast<std::size_t>(Nr - 2), 0.0);
+    sg_refresh_now();
+    sg_profile = sg_profile_now;
 }
 
 void CrankNicolsonModes::sg_compute_potential(const Eigen::VectorXcd &state)
@@ -152,8 +181,9 @@ void CrankNicolsonModes::sg_compute_potential(const Eigen::VectorXcd &state)
         const int L = sg_multipoles[a].first, M = sg_multipoles[a].second;
         Eigen::VectorXcd n = Eigen::VectorXcd::Zero(Nr);
         for (const auto &term : sg_density_terms[a])
-            n += term.gaunt * (state.segment(static_cast<Eigen::Index>(term.j) * Nr, Nr).conjugate().cwiseProduct(
-                                  state.segment(static_cast<Eigen::Index>(term.k) * Nr, Nr)));
+            if (active_modes[term.j] && active_modes[term.k]) // inactive modes are held at zero
+                n += term.gaunt * (state.segment(static_cast<Eigen::Index>(term.j) * Nr, Nr).conjugate().cwiseProduct(
+                                      state.segment(static_cast<Eigen::Index>(term.k) * Nr, Nr)));
         // Phi_LM(r_i) = -4 pi mu / (2L + 1) sum_j w_j r_<^L / r_>^(L+1) n_j.
         Eigen::VectorXcd A(Nr), B(Nr);
         const double *inner = sg_inner_ratio.data() + static_cast<std::size_t>(L) * Nr;

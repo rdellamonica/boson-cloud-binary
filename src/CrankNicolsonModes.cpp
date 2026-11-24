@@ -100,6 +100,17 @@ void CrankNicolsonModes::initialize()
 
     std::cout << "Building cache of mode couplings..." << std::endl;
     build_coupling_cache();
+    // With pruning and a state, start from the modes that hold it instead of every mode, so a large
+    // l_max does not build the full operator first (the selection below adds the driven ones).
+    if (pruning_enabled() && psi.size() == static_cast<Eigen::Index>(Nr) * n_modes)
+    {
+        const double norm = state_norm2(psi);
+        if (norm > 0.0)
+            for (int j = 0; j < n_modes; ++j)
+                // build_levels() takes the (l, l) mode's operator block for the hole's levels.
+                active_modes[j] = block_norm2(psi.data() + static_cast<Eigen::Index>(j) * Nr) > prune_tolerance * norm ||
+                                  (sg.enabled && modes[j].m == modes[j].l && modes[j].l + 1 <= sg.levels_n_max);
+    }
 
     std::cout << "Building the coupling operator..." << std::endl;
     build_active_operator();
@@ -125,6 +136,12 @@ void CrankNicolsonModes::initialize()
         // this point and restores its own set in resume().
         if (psi.size() == static_cast<Eigen::Index>(Nr) * n_modes && update_active_modes(prune_check_every * dt, true))
             apply_active_set();
+    }
+    // The cloud's potential of the initial state in H (run() and resume() set it again).
+    if (sg.enabled && psi.size() == static_cast<Eigen::Index>(Nr) * n_modes)
+    {
+        sg_refresh_now();
+        sg_profile = sg_profile_now;
     }
 
     if (absorption)

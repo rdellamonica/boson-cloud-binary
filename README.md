@@ -76,8 +76,10 @@ cmake --build build -j 4
 ctest --test-dir build --output-on-failure
 ```
 
-This produces `build/GravitationalMolecule` (binary simulations) and
-`build/IsolatedBH` (a single black hole; run it with `--help` for its options).
+This produces `build/GravitationalMolecule` (binary simulations),
+`build/IsolatedBH` (a single black hole; run it with `--help` for its options)
+and `build/EstimateLmax` (which multipoles carry the outgoing flux of an initial
+state; see *Choosing l_max* below).
 On macOS, CMake looks for `libomp` in the standard Homebrew locations; pass
 `-DLIBOMP_ROOT=/path/to/libomp` for another installation.
 
@@ -242,7 +244,7 @@ Every key is optional; the defaults are in [`include/Config.hpp`](include/Config
 | | `per_mode`, `reflection`, `tune_steps`, `k_min` | Tune the CAP strength of each mode to that mode's frequency instead of using `W`, for no measurable reflection (defaults `false`, `1e-10`, `20` steps, `0` = 1 / layer width; with `per_mode` the default `n` is 6). See *Outer boundary* below |
 | | `save_modes` | With `per_mode`, write `cap_modes.txt`: every mode's energy estimate and strength at every step (default `false`; it is large) |
 | `[pruning]` | `enabled`, `tolerance`, `flux_tolerance`, `check_every` | Evolve only the modes that matter (defaults `true`, `1e-8`, `1e-3` and `10` steps); `enabled = false` evolves every mode but keeps the settings. See *Mode pruning* below |
-| `[self_gravity]` | `enabled`, `l_max`, `recoil`, `recoil_taper`, `accretion_recoil`, `ramp_time` | Newtonian self-gravity of the cloud, with the hole at the origin: an isolated hole (`binary.q = 0`, or `secondary_potential = false` with the hole at x = 0) or a fixed binary in `binary.frame = "primary"`; without pruning. Defaults `true` when the table is present, `l_max = 2 l_max` of the modes, `recoil = true` (hole free-fall frame, needed for the Auger rate), `recoil_taper = 0` (none; otherwise the recoil field falls off from this radius to twice it), `accretion_recoil = true` (with absorption, the hole also takes up the momentum the s-wave sink absorbs), `ramp_time = 0`. See *Self-gravity* below |
+| `[self_gravity]` | `enabled`, `l_max`, `recoil`, `recoil_taper`, `accretion_recoil`, `ramp_time` | Newtonian self-gravity of the cloud, with the hole at the origin: an isolated hole (`binary.q = 0`, or `secondary_potential = false` with the hole at x = 0) or a fixed binary in `binary.frame = "primary"`; works with `[pruning]`. Defaults `true` when the table is present, `l_max = 2 l_max` of the modes, `recoil = true` (hole free-fall frame, needed for the Auger rate), `recoil_taper = 0` (none; otherwise the recoil field falls off from this radius to twice it), `accretion_recoil = true` (with absorption, the hole also takes up the momentum the s-wave sink absorbs), `ramp_time = 0`. See *Self-gravity* below |
 | | `scheme`, `tolerance`, `max_iterations` | `"extrapolated"` (default: potential (3 W^n - W^(n-1)) / 2, one solve per step) or `"iterated"` (midpoint potential iterated to `tolerance`, default `1e-10`, at most `max_iterations` = 20 solves) |
 | | `measured_reference`, `levels_n_max` | With `energy_reference`, use the initial state's measured chemical potential as E_ref (default `true`); highest n of the levels projected in `levels.txt` (default 5) |
 
@@ -501,6 +503,43 @@ minimal example with `l_max = 12` and `ramp_periods = 1`, over three orbits
 
 Check a new setup against a short run without pruning before relying on it.
 
+With self-gravity, the cloud's potential is built from the active modes, its
+couplings enter the operator on the active pairs, and both the drive and the
+predicted flux include it: the cross term of the potential from conj(U_a) U_b
+turns at omega_b - omega_a, so acting on mode k it radiates into mode j at
+omega_k + omega_b - omega_a when that is above zero (the outgoing wave of the
+gravitational Auger process, 322 + 322 -> 211 + an l = 3 wave). The sources of
+this estimate are the modes holding more than 1e-4 of the norm. A pruned run
+starts from the modes that hold the initial state (plus the (l, l) modes the
+hole's levels need) instead of building every mode's operator first, so a large
+`l_max` costs only the modes in use; keep `self_gravity.l_max` modest (the
+default is 2 l_max: with `l_max = 16` that is 33 multipoles and many density
+terms, while the cloud's own multipoles above L ~ 6 are negligible). The test
+`pruning_self_gravity` compares pruned and full runs (isolated: 2e-4 at
+`tolerance = 1e-10`; primary frame: 2.7e-3 at 1e-8, as without self-gravity),
+checks the predicted Auger flux against the flux measured at `r_ex` (within a
+factor 2) and a bitwise resume.
+
+**Choosing l_max.** In a binary the cloud ionizes through couplings of order
+m* >= |E_b| / Omega, so at small separations the outgoing flux is carried by
+high l and |m| (negative m for a counter-rotating companion). `EstimateLmax`
+evaluates the golden-rule flux of the initial state before a run:
+
+```sh
+build/EstimateLmax config.toml initial.bin [l_probe] [flux_tolerance] [min_rate]
+```
+
+It sets up the run's configuration with `l_max = l_probe` (default
+max(16, 2 l_max)), the companion at full strength and the initial state, and
+prints the flux of each l and m, each source's ionization rate (outgoing
+particles per particle of that mode, per M) and the smallest `l_max` that
+leaves out less than `flux_tolerance` (default 1e-3) of the flux. Sources whose
+rate is below `min_rate` (default 0) are left out of that choice, since a
+relative precision is meaningless for a flux nothing else notices (compare with
+the Auger rate Gamma_H N_211^2, for instance). Each source is taken at the
+frequency of its own block of H. It covers t = 0 only: channels opened by modes
+the evolution populates later are not in it.
+
 **Restart.** A run folder can be resumed from its last complete snapshot. When
 `checkpoint.bin` matches it, the continued run is bitwise identical to an
 uninterrupted one at a fixed thread count; raising `num_steps` or `num_periods`
@@ -520,7 +559,7 @@ ctest --test-dir build -L unit            # one label only
 | --- | --- |
 | `unit` | Configuration parsing and defaults, the MODESBIN reader, output folders, argument validation, the rolling phase average |
 | `regression` | The s-wave absorbers and their projector against an independent addition-theorem reference, the dipolar weights against a direct angular quadrature with their mass and spin budgets (including a superradiant hole), the isolated black hole, the startup and back-reaction ramps, the flux/state time alignment, and single- against multi-threaded assembly and solves |
-| `physics` | Hermiticity, norm conservation, hydrogenic eigenstates and their energies, the Jacobi constant on a fixed orbit and its convergence in `dt`, the mirror symmetry between co- and counter-rotation, flux continuity at `r_ex`, the gravitational-wave inspiral against Peters' law, mass balance between the cloud and the accreting holes, the damping mask and the CAP, the per-mode CAP's reflection at three energies (against a reference run on a longer domain) compared with a uniform one, and its norm balance, and the primary-centred frame (interior dipole cancelled, no polarisation of a cloud on the primary) |
+| `physics` | Hermiticity, norm conservation, hydrogenic eigenstates and their energies, the Jacobi constant on a fixed orbit and its convergence in `dt`, the mirror symmetry between co- and counter-rotation, flux continuity at `r_ex`, the gravitational-wave inspiral against Peters' law, mass balance between the cloud and the accreting holes, the damping mask and the CAP, the per-mode CAP's reflection at three energies (against a reference run on a longer domain) compared with a uniform one, and its norm balance, the primary-centred frame (interior dipole cancelled, no polarisation of a cloud on the primary), and mode pruning with self-gravity (pruned against full runs, the predicted Auger flux against the measured one, bitwise resume) |
 | `integration` | Restarting a run (bitwise from `checkpoint.bin`, from the diagnostics without one, after an interrupted write, and extending a finished run) and the two executables end to end |
 | `python` | The initial-state scripts against their analytic states, and the dashboard's run discovery, payloads, snapshot viewer, zip export and HTTP endpoints. Skipped, not failed, when NumPy, SciPy, SymPy or mpmath are missing |
 

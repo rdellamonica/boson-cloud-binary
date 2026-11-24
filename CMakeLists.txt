@@ -82,8 +82,11 @@ target_link_libraries(GravitationalMolecule PRIVATE GravitationalMoleculeLib)
 add_executable(IsolatedBH src/isolated_bh_main.cpp)
 target_link_libraries(IsolatedBH PRIVATE GravitationalMoleculeLib)
 
+add_executable(EstimateLmax src/estimate_lmax_main.cpp)
+target_link_libraries(EstimateLmax PRIVATE GravitationalMoleculeLib)
+
 # Install rules
-install(TARGETS GravitationalMolecule IsolatedBH GravitationalMoleculeLib
+install(TARGETS GravitationalMolecule IsolatedBH EstimateLmax GravitationalMoleculeLib
     RUNTIME DESTINATION bin
     LIBRARY DESTINATION lib
     ARCHIVE DESTINATION lib
@@ -136,6 +139,7 @@ if(BUILD_TESTING)
     add_solver_test(physics LABELS physics)
     add_solver_test(cap_per_mode LABELS physics)
     add_solver_test(pruning LABELS physics)
+    add_solver_test(pruning_self_gravity LABELS physics)
     add_solver_test(radial_grid LABELS physics)
     add_solver_test(self_gravity LABELS physics)
     add_solver_test(primary_frame LABELS physics)
