@@ -608,14 +608,14 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
         complete_rows = std::min(complete_rows, Lz_budget_ends.size());
     }
 
-    // cap_modes.txt exists only in runs with a per-mode CAP.
+    // cap_modes.txt exists only in runs with a per-mode CAP and [cap] save_modes = true.
     const std::string cap_modes_path = folder + "/cap_modes.txt";
     const bool has_cap_modes_file = fs::exists(cap_modes_path);
     std::vector<std::uintmax_t> cap_modes_ends;
     if (has_cap_modes_file)
     {
         cap_modes_ends = line_ends(cap_modes_path);
-        if (cap_per_mode)
+        if (cap_per_mode && cap_save_modes)
             complete_rows = std::min(complete_rows, cap_modes_ends.size());
     }
 
@@ -753,44 +753,42 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
         fs::resize_file(Lz_budget_path, start == 0 ? 0 : Lz_budget_ends[static_cast<std::size_t>(start - 1)]);
         Lz_budget_file.open(Lz_budget_path, std::ios::out | std::ios::app);
     }
-    if (cap_per_mode)
+    const bool cap_modes_kept = has_cap_modes_file && static_cast<std::size_t>(start) <= cap_modes_ends.size();
+    if (cap_per_mode && cap_modes_kept && !checkpoint_has_cap_energy && start > 0)
     {
-        if (has_cap_modes_file && static_cast<std::size_t>(start) <= cap_modes_ends.size())
-        {
-            // Without stored estimates, take them from the last kept row (0 = no estimate).
-            if (!checkpoint_has_cap_energy && start > 0)
+        // Without stored estimates, take them from the last kept row (0 = no estimate).
+        std::ifstream in(cap_modes_path);
+        std::string line;
+        for (int row = 0; row < start && std::getline(in, line); ++row)
+            if (row == start - 1)
             {
-                std::ifstream in(cap_modes_path);
-                std::string line;
-                for (int row = 0; row < start && std::getline(in, line); ++row)
-                    if (row == start - 1)
+                std::istringstream values(line);
+                for (int j = 0; j < n_modes; ++j)
+                {
+                    double E = 0.0;
+                    if (values >> E && E != 0.0)
                     {
-                        std::istringstream values(line);
-                        for (int j = 0; j < n_modes; ++j)
-                        {
-                            double E = 0.0;
-                            if (values >> E && E != 0.0)
-                            {
-                                cap_energy[j] = E;
-                                cap_has_energy[j] = 1;
-                            }
-                        }
+                        cap_energy[j] = E;
+                        cap_has_energy[j] = 1;
                     }
+                }
             }
-            fs::resize_file(cap_modes_path, start == 0 ? 0 : cap_modes_ends[static_cast<std::size_t>(start - 1)]);
+    }
+    if (cap_modes_kept)
+        fs::resize_file(cap_modes_path, start == 0 ? 0 : cap_modes_ends[static_cast<std::size_t>(start - 1)]);
+    if (cap_per_mode && cap_save_modes)
+    {
+        if (cap_modes_kept)
             cap_modes_file.open(cap_modes_path, std::ios::out | std::ios::app);
-        }
         else
         {
-            // Per-mode CAP switched on for a run written without it: pad the kept rows.
+            // cap_modes.txt switched on for a run written without it: pad the kept rows.
             cap_modes_file.open(cap_modes_path, std::ios::out);
             const std::vector<double> zeros(2 * static_cast<std::size_t>(n_modes), 0.0);
             for (int row = 0; row < start; ++row)
                 write_quantity_line_modes(zeros, cap_modes_file);
         }
     }
-    else if (has_cap_modes_file && static_cast<std::size_t>(start) <= cap_modes_ends.size())
-        fs::resize_file(cap_modes_path, start == 0 ? 0 : cap_modes_ends[static_cast<std::size_t>(start - 1)]);
     if (has_Lz_file)
     {
         fs::resize_file(Lz_path, start == 0 ? 0 : Lz_ends[static_cast<std::size_t>(start - 1)]);

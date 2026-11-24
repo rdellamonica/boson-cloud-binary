@@ -240,6 +240,7 @@ Every key is optional; the defaults are in [`include/Config.hpp`](include/Config
 | `[mask]` | `L_factor`, `W`, `n` | Multiplicative damping layer beyond `L_factor * L` |
 | `[cap]` | `L_factor`, `W`, `n` | Complex absorbing potential beyond `L_factor * L` |
 | | `per_mode`, `reflection`, `tune_steps`, `k_min` | Tune the CAP strength of each mode to that mode's frequency instead of using `W`, for no measurable reflection (defaults `false`, `1e-10`, `20` steps, `0` = 1 / layer width; with `per_mode` the default `n` is 6). See *Outer boundary* below |
+| | `save_modes` | With `per_mode`, write `cap_modes.txt`: every mode's energy estimate and strength at every step (default `false`; it is large) |
 | `[pruning]` | `enabled`, `tolerance`, `flux_tolerance`, `check_every` | Evolve only the modes that matter (defaults `true`, `1e-8`, `1e-3` and `10` steps); `enabled = false` evolves every mode but keeps the settings. See *Mode pruning* below |
 | `[self_gravity]` | `enabled`, `l_max`, `recoil`, `recoil_taper`, `accretion_recoil`, `ramp_time` | Newtonian self-gravity of the cloud, with the hole at the origin: an isolated hole (`binary.q = 0`, or `secondary_potential = false` with the hole at x = 0) or a fixed binary in `binary.frame = "primary"`; without pruning. Defaults `true` when the table is present, `l_max = 2 l_max` of the modes, `recoil = true` (hole free-fall frame, needed for the Auger rate), `recoil_taper = 0` (none; otherwise the recoil field falls off from this radius to twice it), `accretion_recoil = true` (with absorption, the hole also takes up the momentum the s-wave sink absorbs), `ramp_time = 0`. See *Self-gravity* below |
 | | `scheme`, `tolerance`, `max_iterations` | `"extrapolated"` (default: potential (3 W^n - W^(n-1)) / 2, one solve per step) or `"iterated"` (midpoint potential iterated to `tolerance`, default `1e-10`, at most `max_iterations` = 20 solves) |
@@ -421,9 +422,10 @@ density-weighted mean: slower components are absorbed more strongly, and a
 component twice as fast as the mean comes back from the wall at about
 `sqrt(reflection)` in amplitude (1e-5 with the default).
 
-Each run writes `cap_modes.txt` (one row per step: the energy estimate of every
-mode, 0 before the first one, then its strength `W_j`), and checkpoints keep the
-estimates so a resumed run continues bitwise. Without `per_mode` the CAP is the
+With `save_modes = true` a run also writes `cap_modes.txt` (one row per step: the
+energy estimate of every mode, 0 before the first one, then its strength `W_j`);
+it is off by default because it is large. Checkpoints keep the estimates either
+way, so a resumed run continues bitwise. Without `per_mode` the CAP is the
 uniform one, unchanged.
 
 **Self-gravity.** With `[self_gravity]` the cloud feels its own Newtonian

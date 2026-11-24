@@ -131,6 +131,9 @@ flux_tolerance = 1e-4
             "The CAP is uniform unless per_mode is set");
     const Config tuned_cap = config_from("[cap]\nL_factor = 0.8\nper_mode = true\n");
     require(tuned_cap.cap_per_mode && tuned_cap.cap_n == 6, "The per-mode CAP defaults to n = 6");
+    require(!tuned_cap.cap_save_modes, "cap_modes.txt is off by default");
+    require(config_from("[cap]\nL_factor = 0.8\nper_mode = true\nsave_modes = true\n").cap_save_modes,
+            "save_modes = true writes cap_modes.txt");
     require(c.pruning && c.prune_tolerance == 1e-6 && c.prune_check_every == 4 && c.prune_flux_tolerance == 1e-4,
             "Pruning values");
     const Config bare = config_from("[pruning]\n");

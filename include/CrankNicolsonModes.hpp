@@ -460,6 +460,8 @@ public:
      * @param k_min      Smallest wavenumber used (evanescent and very slow modes); <= 0 gives 1 / layer width.
      */
     void enable_cap_per_mode(double reflection, int tune_steps, double k_min);
+    /// Write cap_modes.txt (each mode's energy estimate and strength, every step) with a per-mode CAP.
+    bool cap_save_modes = false;
     /// True when enable_cap_per_mode() is in effect.
     bool cap_is_per_mode() const { return cap_per_mode; }
     /// Current CAP strength of mode @p j (the uniform W without per-mode tuning).

@@ -112,6 +112,7 @@ struct Config
     double cap_reflection = 1e-10; ///< Per-mode target amplitude reflection (default 1e-10).
     int cap_tune_steps = 20;      ///< Per-mode: steps of the running energy average (default 20).
     double cap_k_min = 0.0;       ///< Per-mode: smallest wavenumber (default 0 = 1 / layer width).
+    bool cap_save_modes = false;  ///< Per-mode: write cap_modes.txt every step (default false).
     /// @}
 
     /// @name [self_gravity]: Newtonian self-gravity of the cloud (isolated hole at the origin)
@@ -272,6 +273,7 @@ inline Config load_config(const std::string &filename)
         c.cap_reflection = tbl["cap"]["reflection"].value_or(1e-10);
         c.cap_tune_steps = tbl["cap"]["tune_steps"].value_or(20);
         c.cap_k_min = tbl["cap"]["k_min"].value_or(0.0);
+        c.cap_save_modes = tbl["cap"]["save_modes"].value_or(false);
     }
 
     if (tbl.contains("self_gravity") && tbl["self_gravity"].is_table())

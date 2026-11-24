@@ -181,7 +181,10 @@ int main(int argc, char **argv)
     {
         solver.build_cap(cfg.cap_L_factor, cfg.cap_W, cfg.cap_n);
         if (cfg.cap_per_mode)
+        {
             solver.enable_cap_per_mode(cfg.cap_reflection, cfg.cap_tune_steps, cfg.cap_k_min);
+            solver.cap_save_modes = cfg.cap_save_modes;
+        }
     }
 
     // num_steps takes precedence; otherwise run for num_periods initial periods.

@@ -468,7 +468,7 @@ void CrankNicolsonModes::run(int n_steps, double r_ex_)
     Lz_abs_file.open(output_folder + "/Lz_absorbed_rate.txt", std::ios::out);
     Lz_budget = LzBudget{};
     Lz_budget_file.open(output_folder + "/Lz_budget.txt", std::ios::out);
-    if (cap_per_mode)
+    if (cap_per_mode && cap_save_modes)
         cap_modes_file.open(output_folder + "/cap_modes.txt", std::ios::out);
     if (dipole_absorption)
         spins_file.open(output_folder + "/spins.txt", std::ios::out);
