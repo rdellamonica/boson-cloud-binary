@@ -149,6 +149,15 @@ public:
     /// into 2s about the primary during the ramp).
     bool ramp_secondary_squared = true;
 
+    /// When false, the orbit runs at @c Omega_0 from @f$t = 0@f$ and the startup
+    /// ramp only switches on the companion's potential, with weight
+    /// @f$w = 6x^5 - 15x^4 + 10x^3@f$, @f$x = t/t_{\rm ramp}@f$ (needs
+    /// @c ramp_secondary_potential; @c ramp_secondary_squared is ignored). Use it with
+    /// the primary frame, where the fictitious field carries the same weight, so the
+    /// initial atom needs no boost; in the COM frame the cloud sees the unbalanced
+    /// field @f$(1 - w) a_1@f$ during the ramp.
+    bool ramp_frequency = true;
+
     /// Initial periods between the end of the startup ramp and the start of
     /// orbital evolution: the companion is fully on but R and the masses stay fixed.
     double orbit_delay_periods = 0.0;

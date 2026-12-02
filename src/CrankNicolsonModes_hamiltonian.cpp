@@ -334,8 +334,18 @@ void CrankNicolsonModes::build_time_dependent_perturbation(double time)
     else if (time < ramp_end_time())
     {
         const double x = time / (ramp_end_time());
-        ramp_factor = 3.0 * x * x - 2.0 * x * x * x;
-        Omega = Omega_0 * ramp_factor;
+        if (ramp_frequency)
+        {
+            ramp_factor = 3.0 * x * x - 2.0 * x * x * x;
+            Omega = Omega_0 * ramp_factor;
+        }
+        else
+        {
+            // Orbit at Omega_0 from t = 0; only the companion's potential is switched on,
+            // with a smootherstep (C2 at both ends) to keep the switch-on transient small.
+            ramp_factor = x * x * x * (10.0 + x * (6.0 * x - 15.0));
+            Omega = Omega_0;
+        }
     }
     else
     {
@@ -343,8 +353,9 @@ void CrankNicolsonModes::build_time_dependent_perturbation(double time)
     }
     // s^2 keeps the primary in free fall: its centripetal acceleration Omega^2 b
     // = s^2 q M / R^2 matches the companion's pull, so no uniform field acts on the cloud.
+    // Without the frequency ramp the potential weight is the profile itself.
     potential_ramp_factor = ramp_secondary_potential
-                                ? (ramp_secondary_squared ? ramp_factor * ramp_factor : ramp_factor)
+                                ? (ramp_secondary_squared && ramp_frequency ? ramp_factor * ramp_factor : ramp_factor)
                                 : 1.0;
     build_static_perturbation();
     if (absorption)

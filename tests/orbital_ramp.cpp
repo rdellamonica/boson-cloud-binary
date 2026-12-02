@@ -181,6 +181,27 @@ void test_frequency_only_ramp(bool ramp_potential, bool squared = true)
     require((cn.V() - (cn.V1() + cn.V2())).norm() < 1e-13, "Companion potential incomplete after the ramp");
 }
 
+// ramp_frequency = false: Omega = Omega_0 throughout, companion weight smootherstep.
+void test_potential_only_ramp()
+{
+    CrankNicolsonModes cn(32, 200.0, 200.0, 0.1, 2, 0.2, 0.0, 0.25,
+                         0.0, 50.0, false, false, 100, 5.0, 15.0, "fixture.toml");
+    cn.ramp_frequency = false;
+    const double initial_period = cn.P;
+    prepare(cn);
+    check_close(cn.Omega, cn.Omega_0, "Orbit not at Omega_0 at t = 0");
+    require((cn.V() - cn.V1()).norm() < 1e-13, "Companion potential on at t = 0");
+    cn.dt = 2.0*initial_period;
+    cn.step(1);
+    const double x = 0.4, w = x*x*x*(10 + x*(6*x - 15));
+    check_close(cn.Omega, cn.Omega_0, "Orbital frequency ramped");
+    require((cn.V() - (cn.V1() + w*cn.V2())).norm() < 1e-13*std::max(1.0, cn.V().norm()),
+            "Companion potential does not follow the smootherstep");
+    cn.dt = 4.0*initial_period;
+    cn.step(2);
+    require((cn.V() - (cn.V1() + cn.V2())).norm() < 1e-13, "Companion potential incomplete after the ramp");
+}
+
 void test_zero_ramp_fixed_orbit()
 {
     CrankNicolsonModes cn(32, 200.0, 20.0, 0.1, 0, 0.2, 0.0, 0.25,
@@ -211,6 +232,7 @@ int main()
         test_frequency_only_ramp(true);
         test_frequency_only_ramp(false);
         test_frequency_only_ramp(true, false);
+        test_potential_only_ramp();
         test_zero_ramp_fixed_orbit();
         std::cout << "Orbital ramp regression checks passed.\n";
         return 0;

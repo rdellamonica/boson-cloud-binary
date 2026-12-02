@@ -448,7 +448,7 @@ void CrankNicolsonModes::reconstruct_state_from_diagnostics(int step_id)
     const double sense = counter ? -1.0 : 1.0;
 
     // Before step 1, Omega comes from build_time_dependent_perturbation(0).
-    const double Omega_start = isolated_black_hole ? 0.0 : (ramp_end_time() > 0.0 ? 0.0 : Omega_0);
+    const double Omega_start = isolated_black_hole ? 0.0 : (ramp_end_time() > 0.0 && ramp_frequency ? 0.0 : Omega_0);
     // Feed the power average one sample per row, shifted by `offset`.
     const auto refill = [&](double offset) {
         double Omega_previous = Omega_start;

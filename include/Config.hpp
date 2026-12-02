@@ -45,6 +45,8 @@ struct Config
     /// Omega = s Omega_0, so the primary stays in free fall during the ramp and the
     /// cloud feels no uniform (dipole) field relative to it (default true; false = old s).
     bool ramp_secondary_squared = true;
+    /// false: orbit at Omega_0 from t = 0, the ramp switches on the companion's potential only (smootherstep).
+    bool ramp_frequency = true;
     /// false removes the companion: the primary stays at rest at its initial position and
     /// only its own potential and horizon act on the cloud (default true).
     bool secondary_potential = true;
@@ -180,6 +182,10 @@ inline Config load_config(const std::string &filename)
     c.ramp_periods = tbl["simulation"]["ramp_periods"].value_or(0.0);
     c.ramp_secondary_potential = tbl["simulation"]["ramp_secondary_potential"].value_or(true);
     c.ramp_secondary_squared = tbl["simulation"]["ramp_secondary_squared"].value_or(true);
+    c.ramp_frequency = tbl["simulation"]["ramp_frequency"].value_or(true);
+    if (!c.ramp_frequency && !c.ramp_secondary_potential)
+        throw std::invalid_argument("simulation.ramp_frequency = false needs ramp_secondary_potential = true "
+                                    "(otherwise nothing is ramped)");
     c.secondary_potential = tbl["simulation"]["secondary_potential"].value_or(true);
     c.orbit_delay_periods = tbl["simulation"]["orbit_delay_periods"].value_or(0.0);
     if (!(c.orbit_delay_periods >= 0.0))

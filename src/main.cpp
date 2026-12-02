@@ -122,6 +122,7 @@ int main(int argc, char **argv)
     solver.diagnostics_every = cfg.diagnostics_every;
     solver.cloud_m = cfg.m;
     solver.ramp_secondary_squared = cfg.ramp_secondary_squared;
+    solver.ramp_frequency = cfg.ramp_frequency;
     solver.orbit_delay_periods = cfg.orbit_delay_periods;
     solver.orbit_ramp_periods = cfg.orbit_ramp_periods;
     solver.steps_per_period = cfg.steps_per_period;
@@ -130,11 +131,16 @@ int main(int argc, char **argv)
                                                                        : RollingPhaseAverage::Window::Boxcar);
     if (cfg.secondary_potential)
         std::cout << "Startup ramp over " << cfg.ramp_periods << " initial periods: "
-              << (cfg.ramp_secondary_potential
+              << (!cfg.ramp_frequency ? "companion potential only (smootherstep), orbit at Omega_0 from t = 0"
+                  : cfg.ramp_secondary_potential
                       ? (cfg.ramp_secondary_squared ? "frequency (s) and companion potential (s^2, free fall)"
                                                     : "frequency and companion potential (both s)")
                                                : "frequency only (companion potential at full strength)")
               << "\n";
+    if (cfg.secondary_potential && !cfg.ramp_frequency && cfg.ramp_periods > 0.0 && cfg.frame != "primary")
+        std::cout << "Warning: ramp_frequency = false in the COM frame: the primary moves at full speed from t = 0 "
+                     "(the initial atom is not boosted) and the cloud feels the unbalanced uniform field (1 - w) a1 "
+                     "during the ramp. Use [binary] frame = \"primary\".\n";
     if (cfg.evolve_orbit && !cfg.secondary_potential)
         std::cout << "The primary's mass and spin follow the horizon fluxes after "
                   << cfg.orbit_delay_periods << " initial periods\n";
