@@ -420,43 +420,67 @@ bool CrankNicolsonModes::load_checkpoint(int step_id)
 }
 
 // For runs without a matching checkpoint: rebuild the evolving scalars from
-// the diagnostic rows 0..step_id-1 (row k is written by step k+1). These are
-// stored with 12 significant digits, so the restart is accurate, not bitwise.
+// the diagnostic rows 0..rows-1 (row k is written by step (k+1) diagnostics_every).
+// These are stored with 12 significant digits, so the restart is accurate, not
+// bitwise. With diagnostics_every > 1 the orbital phase is integrated over each
+// block of steps and the power average is refilled from one sample per block,
+// which only affects the first power_average_orbits orbits after the restart.
 void CrankNicolsonModes::reconstruct_state_from_diagnostics(int step_id)
 {
+    const int rows = step_id / diagnostics_every;
     const std::string f = output_folder + "/";
-    const std::vector<double> times = read_column(f + "t.txt", step_id);
-    const std::vector<double> Rs = read_column(f + "R_orb.txt", step_id);
-    const std::vector<double> thetas = read_column(f + "theta_orb.txt", step_id);
-    const std::vector<double> Omegas = read_column(f + "Omega_orb.txt", step_id);
-    const std::vector<double> M1s = read_column(f + "M_1.txt", step_id);
-    const std::vector<double> qs = read_column(f + "q.txt", step_id);
-    const std::vector<double> p_bins = read_column(f + "p_bin.txt", step_id);
-    const std::vector<double> p_bin_insts = read_column(f + "p_bin_inst.txt", step_id);
+    const std::vector<double> times = read_column(f + "t.txt", rows);
+    const std::vector<double> Rs = read_column(f + "R_orb.txt", rows);
+    const std::vector<double> thetas = read_column(f + "theta_orb.txt", rows);
+    const std::vector<double> Omegas = read_column(f + "Omega_orb.txt", rows);
+    const std::vector<double> M1s = read_column(f + "M_1.txt", rows);
+    const std::vector<double> qs = read_column(f + "q.txt", rows);
+    const std::vector<double> p_bins = read_column(f + "p_bin.txt", rows);
+    const std::vector<double> p_bin_insts = read_column(f + "p_bin_inst.txt", rows);
     // The orbit was charged p_bin_inst - Omega_z * (absorbed L_z rate); older runs have no such file.
-    std::vector<double> Lz_rates(static_cast<std::size_t>(step_id), 0.0);
+    std::vector<double> Lz_rates(static_cast<std::size_t>(rows), 0.0);
     if (std::filesystem::exists(f + "Lz_absorbed_rate.txt"))
-        Lz_rates = read_column(f + "Lz_absorbed_rate.txt", step_id);
+        Lz_rates = read_column(f + "Lz_absorbed_rate.txt", rows);
+    // Step j of a block of k uses the Omega of step j - 1: taking Omega linear in the
+    // block, the block advances the phase by (Omega_prev + (k-1)/(2k) dOmega) dt_block
+    // (exact for k = 1).
+    const double lag = 0.5 * (diagnostics_every - 1) / diagnostics_every;
     const double sense = counter ? -1.0 : 1.0;
 
     // Before step 1, Omega comes from build_time_dependent_perturbation(0).
-    double Omega_previous = isolated_black_hole ? 0.0 : (ramp_end_time() > 0.0 ? 0.0 : Omega_0);
-    double t_previous = 0.0;
-    phase = 0.0;
-    power_average.reset();
-    for (int k = 0; k < step_id; ++k)
+    const double Omega_start = isolated_black_hole ? 0.0 : (ramp_end_time() > 0.0 ? 0.0 : Omega_0);
+    // Feed the power average one sample per row, shifted by `offset`.
+    const auto refill = [&](double offset) {
+        double Omega_previous = Omega_start;
+        double t_previous = 0.0;
+        phase = 0.0;
+        power_average.reset();
+        for (int k = 0; k < rows; ++k)
+        {
+            phase += (Omega_previous + lag * (Omegas[k] - Omega_previous)) * (times[k] - t_previous);
+            if (!isolated_black_hole)
+                power_average.update(times[k], phase, p_bin_insts[k] - sense * Omegas[k] * Lz_rates[k] + offset);
+            Omega_previous = Omegas[k];
+            t_previous = times[k];
+        }
+    };
+    refill(0.0);
+    // With one row per k > 1 steps the signal is undersampled: its step-to-step
+    // structure aliases onto a bias of the window average. The stored p_bin is the
+    // exact average at the snapshot, so shift the window's samples to reproduce it;
+    // the shift leaves the average with the samples, over power_average_orbits orbits.
+    if (diagnostics_every > 1 && rows > 0 && !isolated_black_hole)
     {
-        phase += Omega_previous * (times[k] - t_previous);
-        if (!isolated_black_hole)
-            power_average.update(times[k], phase, p_bin_insts[k] - sense * Omegas[k] * Lz_rates[k]);
-        Omega_previous = Omegas[k];
-        t_previous = times[k];
+        const double bias = p_bins[static_cast<std::size_t>(rows - 1)] - power_average.value();
+        std::cout << "Power average rebuilt from every " << diagnostics_every << "th step: shifted by "
+                  << bias << " to match the stored p_bin " << p_bins[static_cast<std::size_t>(rows - 1)] << std::endl;
+        refill(bias);
     }
 
     if (step_id == 0)
         return; // The constructor's state is the initial state.
 
-    const int last = step_id - 1;
+    const int last = rows - 1;
     t_i = times[last];
     R = Rs[last];
     theta = thetas[last];
@@ -608,6 +632,18 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
         complete_rows = std::min(complete_rows, Lz_budget_ends.size());
     }
 
+    // horizon_power.txt is written by runs with absorption since it was added; older runs resume
+    // with it padded (NaN) up to the snapshot.
+    const std::string horizon_path = folder + "/horizon_power.txt";
+    const bool has_horizon_file = fs::exists(horizon_path);
+    std::vector<std::uintmax_t> horizon_ends;
+    if (has_horizon_file)
+    {
+        horizon_ends = line_ends(horizon_path);
+        if (absorption)
+            complete_rows = std::min(complete_rows, horizon_ends.size());
+    }
+
     // cap_modes.txt exists only in runs with a per-mode CAP and [cap] save_modes = true.
     const std::string cap_modes_path = folder + "/cap_modes.txt";
     const bool has_cap_modes_file = fs::exists(cap_modes_path);
@@ -640,7 +676,9 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
     int start = -1;
     for (const int candidate : snapshot_steps)
     {
-        if (static_cast<std::size_t>(candidate) > complete_rows)
+        // With diagnostics every k steps, snapshot s has row s / k (save_every is a multiple of k).
+        if (candidate % diagnostics_every != 0 ||
+            static_cast<std::size_t>(candidate / diagnostics_every) > complete_rows)
             continue;
         std::ostringstream path;
         path << folder << "/psi/snapshot_" << std::setw(6) << std::setfill('0') << candidate << ".txt";
@@ -655,6 +693,7 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
         throw std::runtime_error("No usable snapshot found in " + folder + "/psi");
 
     std::cout << "Restarting from snapshot " << start << std::endl;
+    const int rows = start / diagnostics_every; // diagnostic rows written up to the snapshot
 
     checkpoint_active_modes.clear();
     checkpoint_has_budget = false;
@@ -675,6 +714,11 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
         std::cout << "No checkpoint for this snapshot: rebuilding the orbit state from the "
                      "diagnostics (snapshot and diagnostic precision limit the match)."
                   << std::endl;
+        if (diagnostics_every > 1)
+            std::cout << "Diagnostics are written every " << diagnostics_every
+                      << " steps: the orbital phase and the power average are rebuilt from one row per "
+                      << diagnostics_every << " steps (approximate for the first power_average_orbits orbits)."
+                      << std::endl;
         reconstruct_state_from_diagnostics(start);
     }
 
@@ -683,7 +727,7 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
     for (auto &[stream, name] : diagnostic_files())
     {
         const auto &file_ends = ends[file_index++];
-        const std::uintmax_t keep = start == 0 ? 0 : file_ends[static_cast<std::size_t>(start - 1)];
+        const std::uintmax_t keep = rows == 0 ? 0 : file_ends[static_cast<std::size_t>(rows - 1)];
         fs::resize_file(folder + "/" + name, keep);
     }
     open_diagnostics(std::ios::out | std::ios::app);
@@ -698,12 +742,12 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
             {
                 std::ifstream in(budget_path);
                 std::string line;
-                for (int row = 0; row < start && std::getline(in, line); ++row)
-                    if (row == start - 1)
+                for (int row = 0; row < rows && std::getline(in, line); ++row)
+                    if (row == rows - 1)
                         std::istringstream(line) >> absorbed_mass_1 >> absorbed_mass_2;
             }
         }
-        fs::resize_file(budget_path, start == 0 ? 0 : budget_ends[static_cast<std::size_t>(start - 1)]);
+        fs::resize_file(budget_path, rows == 0 ? 0 : budget_ends[static_cast<std::size_t>(rows - 1)]);
         mass_budget_file.open(budget_path, std::ios::out | std::ios::app);
     }
     if (!checkpoint_has_spins)
@@ -715,8 +759,8 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
         {
             std::ifstream in(spins_path);
             std::string line;
-            for (int row = 0; row < start && std::getline(in, line); ++row)
-                if (row == start - 1)
+            for (int row = 0; row < rows && std::getline(in, line); ++row)
+                if (row == rows - 1)
                     from_file = static_cast<bool>(std::istringstream(line) >> chi1 >> chi2 >> absorbed_J_1 >> absorbed_J_2);
         }
         if (!from_file)
@@ -728,14 +772,14 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
     }
     if (has_spins_file)
     {
-        fs::resize_file(spins_path, start == 0 ? 0 : spins_ends[static_cast<std::size_t>(start - 1)]);
+        fs::resize_file(spins_path, rows == 0 ? 0 : spins_ends[static_cast<std::size_t>(rows - 1)]);
         spins_file.open(spins_path, std::ios::out | std::ios::app);
     }
     else if (dipole_absorption)
     {
         // Dipolar absorption switched on for a run written without it: pad the kept rows.
         spins_file.open(spins_path, std::ios::out);
-        for (int row = 0; row < start; ++row)
+        for (int row = 0; row < rows; ++row)
             write_quantity_line_modes({chi1, chi2, 0.0, 0.0}, spins_file);
     }
     if (has_Lz_budget_file)
@@ -745,22 +789,22 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
         {
             std::ifstream in(Lz_budget_path);
             std::string line;
-            for (int row = 0; row < start && std::getline(in, line); ++row)
-                if (row == start - 1)
+            for (int row = 0; row < rows && std::getline(in, line); ++row)
+                if (row == rows - 1)
                     std::istringstream(line) >> Lz_budget.ionized >> Lz_budget.torque >> Lz_budget.absorbed >>
                         Lz_budget.pruned >> Lz_budget.damped;
         }
-        fs::resize_file(Lz_budget_path, start == 0 ? 0 : Lz_budget_ends[static_cast<std::size_t>(start - 1)]);
+        fs::resize_file(Lz_budget_path, rows == 0 ? 0 : Lz_budget_ends[static_cast<std::size_t>(rows - 1)]);
         Lz_budget_file.open(Lz_budget_path, std::ios::out | std::ios::app);
     }
-    const bool cap_modes_kept = has_cap_modes_file && static_cast<std::size_t>(start) <= cap_modes_ends.size();
+    const bool cap_modes_kept = has_cap_modes_file && static_cast<std::size_t>(rows) <= cap_modes_ends.size();
     if (cap_per_mode && cap_modes_kept && !checkpoint_has_cap_energy && start > 0)
     {
         // Without stored estimates, take them from the last kept row (0 = no estimate).
         std::ifstream in(cap_modes_path);
         std::string line;
-        for (int row = 0; row < start && std::getline(in, line); ++row)
-            if (row == start - 1)
+        for (int row = 0; row < rows && std::getline(in, line); ++row)
+            if (row == rows - 1)
             {
                 std::istringstream values(line);
                 for (int j = 0; j < n_modes; ++j)
@@ -775,7 +819,7 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
             }
     }
     if (cap_modes_kept)
-        fs::resize_file(cap_modes_path, start == 0 ? 0 : cap_modes_ends[static_cast<std::size_t>(start - 1)]);
+        fs::resize_file(cap_modes_path, rows == 0 ? 0 : cap_modes_ends[static_cast<std::size_t>(rows - 1)]);
     if (cap_per_mode && cap_save_modes)
     {
         if (cap_modes_kept)
@@ -785,20 +829,37 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
             // cap_modes.txt switched on for a run written without it: pad the kept rows.
             cap_modes_file.open(cap_modes_path, std::ios::out);
             const std::vector<double> zeros(2 * static_cast<std::size_t>(n_modes), 0.0);
-            for (int row = 0; row < start; ++row)
+            for (int row = 0; row < rows; ++row)
                 write_quantity_line_modes(zeros, cap_modes_file);
+        }
+    }
+    // horizon_power.txt keeps no running totals: trim it to the snapshot and append.
+    const bool horizon_kept = has_horizon_file && static_cast<std::size_t>(rows) <= horizon_ends.size();
+    if (horizon_kept)
+        fs::resize_file(horizon_path, rows == 0 ? 0 : horizon_ends[static_cast<std::size_t>(rows - 1)]);
+    if (absorption)
+    {
+        if (horizon_kept)
+            horizon_power_file.open(horizon_path, std::ios::out | std::ios::app);
+        else
+        {
+            // A run written before the file existed: pad the kept rows with NaN.
+            horizon_power_file.open(horizon_path, std::ios::out);
+            const std::vector<double> blank(12, std::numeric_limits<double>::quiet_NaN());
+            for (int row = 0; row < rows; ++row)
+                write_quantity_line_modes(blank, horizon_power_file);
         }
     }
     if (has_Lz_file)
     {
-        fs::resize_file(Lz_path, start == 0 ? 0 : Lz_ends[static_cast<std::size_t>(start - 1)]);
+        fs::resize_file(Lz_path, rows == 0 ? 0 : Lz_ends[static_cast<std::size_t>(rows - 1)]);
         Lz_abs_file.open(Lz_path, std::ios::out | std::ios::app);
     }
     else
     {
         // A run from before the file existed: pad the kept rows with zeros.
         Lz_abs_file.open(Lz_path, std::ios::out);
-        for (int row = 0; row < start; ++row)
+        for (int row = 0; row < rows; ++row)
             Lz_abs_file << "0\n";
     }
 
@@ -841,7 +902,7 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
             sg_have_prev = false;
         sg_refresh_now();
         sg_profile = sg_profile_now;
-        resume_self_gravity_files(start);
+        resume_self_gravity_files(rows);
     }
 
     if (start + 1 >= n_steps)
@@ -853,7 +914,7 @@ void CrankNicolsonModes::resume(const std::string &folder, int n_steps, double r
     evolve(start + 1, n_steps);
 }
 
-void CrankNicolsonModes::resume_self_gravity_files(int start)
+void CrankNicolsonModes::resume_self_gravity_files(int rows)
 {
     namespace fs = std::filesystem;
     for (const char *name : {"self_gravity.txt", "levels.txt", "auger_probe.txt", "absorbed_channels.txt", "momentum.txt"})
@@ -862,10 +923,10 @@ void CrankNicolsonModes::resume_self_gravity_files(int start)
         if (!fs::exists(path))
             continue;
         const auto ends = line_ends(path);
-        if (start == 0)
+        if (rows == 0)
             fs::resize_file(path, 0);
-        else if (static_cast<std::size_t>(start) <= ends.size())
-            fs::resize_file(path, ends[static_cast<std::size_t>(start - 1)]);
+        else if (static_cast<std::size_t>(rows) <= ends.size())
+            fs::resize_file(path, ends[static_cast<std::size_t>(rows - 1)]);
     }
     // momentum.txt: continue the hole's velocity and accretion impulse from the last kept row.
     sg_have_last_acc = false;

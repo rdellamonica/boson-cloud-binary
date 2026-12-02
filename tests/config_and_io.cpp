@@ -176,6 +176,13 @@ void config_validation()
                                           "Non-positive steps_per_period accepted");
     require_throws<std::invalid_argument>([] { config_from("[simulation]\npower_average_orbits = -2.0\n"); },
                                           "Non-positive power_average_orbits accepted");
+    require(config_from("").diagnostics_every == 1 &&
+                config_from("[simulation]\nsave_every = 50\ndiagnostics_every = 10\n").diagnostics_every == 10,
+            "diagnostics_every default and value");
+    require_throws<std::invalid_argument>([] { config_from("[simulation]\ndiagnostics_every = 0\n"); },
+                                          "diagnostics_every = 0 accepted");
+    require_throws<std::invalid_argument>([] { config_from("[simulation]\nsave_every = 50\ndiagnostics_every = 7\n"); },
+                                          "save_every not a multiple of diagnostics_every accepted");
     require_throws<std::invalid_argument>([] { config_from("[simulation]\npower_average_window = \"triangle\"\n"); },
                                           "Unknown power_average_window accepted");
     require_throws<std::invalid_argument>([] { config_from("[simulation]\norbit_ramp_periods = -1.0\n"); },

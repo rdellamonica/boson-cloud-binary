@@ -157,6 +157,7 @@ nav a.active::before { content: ''; position: absolute; left: -14px; top: 8px; b
 .prunebox input[type=number] { width: 64px; }
 .prunebox .plan { min-height: 36px; color: var(--text-primary); }
 .prunebox .plan small { display: block; color: var(--text-muted); margin-top: 4px; }
+.prunebox label.opt.off { opacity: .45; cursor: not-allowed; }
 .prunebox .btns { display: flex; justify-content: flex-end; gap: 8px; }
 .prunebox .danger { color: #fff; background: #b8432a; border-color: #b8432a; }
 .prunebox .danger:disabled { opacity: .45; cursor: default; }
@@ -899,7 +900,7 @@ html { scroll-padding-top: 52px; }
       <div class="dp-head"><svg class="i"><use href="#i-disk"/></svg><span>Run folder</span><b id="diskTotal">–</b></div>
       <div class="dp-bar" id="diskBar"></div>
       <div class="dp-legend" id="diskLegend"></div>
-      <button class="chip" id="diskFree" title="Thin the psi snapshots, or keep only one">Free space…</button>
+      <button class="chip" id="diskFree" title="Thin the psi snapshots or the diagnostics, or keep only one snapshot">Free space…</button>
     </div>
     <div class="runinfo" id="runinfo"></div>
   </aside>
@@ -1006,6 +1007,7 @@ html { scroll-padding-top: 52px; }
           <div class="card reveal" style="--c: var(--s4)"><div class="head"><div class="ic"><svg class="i"><use href="#i-pie"/></svg></div><div><h3>Mass budget</h3><p class="sub" id="pBudgetSub">Fractions of the initial mass inside r<sub>ex</sub>: residual, ionized through r<sub>ex</sub>, absorbed by the black holes</p></div><div class="actions"><button class="chip on" data-log="pBudget" title="Log scale of the absolute values">log</button><button class="chip sq" data-expand="pBudget" title="Expand" aria-label="Expand"><svg class="i"><use href="#i-max"/></svg></button></div></div><div class="plot" id="pBudget"></div><div class="skeleton"></div></div>
           <div class="card reveal" style="--c: var(--s3)"><div class="head"><div class="ic"><svg class="i"><use href="#i-scale"/></svg></div><div><h3>Binary masses</h3><p class="sub">M<sub>1</sub>, M<sub>2</sub> and q, log scale</p></div><div class="actions"><button class="chip sq" data-expand="pMasses" title="Expand" aria-label="Expand"><svg class="i"><use href="#i-max"/></svg></button></div></div><div class="plot" id="pMasses"></div><div class="skeleton"></div></div>
           <div class="card reveal hidden" id="spinCard" style="--c: var(--s6)"><div class="head"><div class="ic"><svg class="i"><use href="#i-repeat"/></svg></div><div><h3>Black-hole spins</h3><p class="sub" id="pSpinSub">χ<sub>1</sub>, χ<sub>2</sub> along +z</p></div><div class="actions"><button class="chip" data-log="pSpinJ" title="Show the spin angular momentum J = χ M² instead of χ = J / M²">J</button><button class="chip on" data-log="pSpin" title="Show the change from the initial spins instead of the spins themselves">Δ</button><button class="chip sq" data-expand="pSpin" title="Expand" aria-label="Expand"><svg class="i"><use href="#i-max"/></svg></button></div></div><div class="plot" id="pSpin"></div><div class="skeleton"></div></div>
+          <div class="card reveal hidden" id="horizonCard" style="--c: var(--s7)"><div class="head"><div class="ic"><svg class="i"><use href="#i-target"/></svg></div><div><h3>Horizon power per channel</h3><p class="sub" id="pHorizonSub">P<sub>H</sub> = m Ω<sub>orb</sub> Ṅ<sub>H</sub> of the primary's channels (L, m<sub>f</sub>), m = m<sub>f</sub> − m<sub>i</sub></p></div><div class="actions"><button class="chip" data-log="pHorizonN" title="Show the particle rate Ndot_H of each channel instead of the power">Ṅ</button><button class="chip on" data-log="pHorizonNorm" title="Normalise to q² M_b / M (Figs. 5-6 of the notes)">norm</button><button class="chip on" data-log="pHorizonLog" title="Log scale of |value|; dashed where negative">log</button><button class="chip" data-log="pHorizonRa0" title="Plot against r_orb / a0 instead of the common x axis">r/a₀</button><button class="chip sq" data-expand="pHorizon" title="Expand" aria-label="Expand"><svg class="i"><use href="#i-max"/></svg></button></div></div><div class="plot" id="pHorizon"></div><div class="skeleton"></div></div>
         </div>
       </section>
 
@@ -1141,6 +1143,8 @@ html { scroll-padding-top: 52px; }
     <span class="row">keep one in every <input type="number" id="pruneEvery" min="2" step="1" value="2"> snapshots, counting from the first</span></label>
   <label class="opt"><input type="radio" name="pruneMode" value="keep"><b>Keep one snapshot</b>
     <span class="row">keep step <select id="pruneKeep"></select></span></label>
+  <label class="opt" id="pruneDiagOpt"><input type="radio" name="pruneMode" value="diag"><b>Thin the diagnostics</b>
+    <span class="row">keep one row in every <select id="pruneDiag"></select> steps</span></label>
   <div class="plan" id="prunePlan"></div>
   <div class="btns"><button class="chip" id="pruneCancel">Cancel</button><button class="chip danger" id="pruneGo" disabled>Delete</button></div>
 </div></div>
@@ -1151,7 +1155,7 @@ const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const SLOTS = ['--s1','--s2','--s3','--s4','--s5','--s6','--s7','--s8'];
 const DASHES = ['solid', 'dot', 'dash', 'longdash', 'dashdot', 'longdashdot'];
-let state = { run: null, data: null, timer: null, paused: false, snapLoaded: null, snapBusy: false, logs: { pNorms: true, pFrac: false, pPower: false, eModes: false, pBinGW: false, pBin: false, pBudget: true, pSpin: true, pLzDrift: false, pLzByM: false, pLzOrbit: false, pLzAbs: false, pSpinJ: false, pAuger: true, pChannels: true, pLevels: true, pLevelsAll: false, pIGInst: false }, prevTiles: {}, cmap: 'ember', cmapRev: false };
+let state = { run: null, data: null, timer: null, paused: false, snapLoaded: null, snapBusy: false, logs: { pNorms: true, pFrac: false, pPower: false, eModes: false, pBinGW: false, pBin: false, pBudget: true, pSpin: true, pHorizonN: false, pHorizonNorm: true, pHorizonLog: true, pHorizonRa0: false, pLzDrift: false, pLzByM: false, pLzOrbit: false, pLzAbs: false, pSpinJ: false, pAuger: true, pChannels: true, pLevels: true, pLevelsAll: false, pIGInst: false }, prevTiles: {}, cmap: 'ember', cmapRev: false };
 
 // Segmented controls keep their value in data-value, like a select.
 const val = (id) => { const el = $(id); return el.dataset.value !== undefined ? el.dataset.value : el.value; };
@@ -1388,6 +1392,51 @@ function renderSpins(d, xaxis, line, muted) {
       + `Spin taken through the dipolar channels: J<sub>1</sub> ${sgn(last(sp.J_1))}, J<sub>2</sub> ${sgn(last(sp.J_2))}; accreted mass lowers |χ| as well`;
 }
 
+// Horizon channels (0,0), (1,+1), (1,-1) of the primary, from horizon_power.txt (runs with
+// absorption): P_H = (m_f - m_i) Omega_z Ndot_H, optionally over q^2 M_b / M as in Figs. 5-6 of
+// the notes, or Ndot_H itself; against the common x axis or r_orb / a0.
+function renderHorizon(d, X, xaxis, muted) {
+  const h = d.series.horizon, card = $('horizonCard');
+  card.classList.toggle('hidden', !h);
+  if (!h) return;
+  const showN = !!state.logs.pHorizonN, norm = !showN && !!state.logs.pHorizonNorm && !d.info.alone;
+  const logY = !!state.logs.pHorizonLog, byR = !!state.logs.pHorizonRa0 && !d.info.alone;
+  const ys = showN ? h.Ndot : (norm ? h.P_norm : h.P);
+  const x = byR ? h.r_a0 : X.x;
+  const colors = ['--s1', '--s2', '--s3'];
+  const trace = (y, name, color, dash, legend = true) => ({ x, y, name, type: 'scatter', mode: 'lines',
+    line: { color, width: 1.8, dash }, hovertemplate: '%{y:.4g}', showlegend: legend });
+  const traces = [];
+  let peak = 0;
+  ys.forEach((y, k) => {
+    if (!y || !y.some(v => v)) return; // e.g. (1,+1) of an m_i = 1 cloud: harmonic m = 0, no power
+    const name = h.channels[k], color = css(colors[k]);
+    if (!logY) { traces.push(trace(y, name, color)); return; }
+    const pos = y.map(v => (v !== null && v > 0 ? v : null)), neg = y.map(v => (v !== null && v < 0 ? -v : null));
+    y.forEach(v => { if (v !== null && Math.abs(v) > peak) peak = Math.abs(v); });
+    if (pos.some(v => v !== null)) traces.push(trace(pos, name, color));
+    if (neg.some(v => v !== null)) traces.push(trace(neg, name + ' (−)', color, 'dash'));
+  });
+  const sym = showN ? 'Ṅ<sub>H</sub>' : 'P<sub>H</sub>';
+  let yTitle = showN ? 'Ṅ<sub>H</sub> (particles / M)' : (norm ? 'P<sub>H</sub> [q² M<sub>b</sub> / M]' : 'P<sub>H</sub>');
+  if (logY) yTitle = yTitle.replace(sym, '|' + sym + '|');
+  let yaxis = { title: { text: yTitle } };
+  if (logY && peak > 0) yaxis = Object.assign(yaxis, { type: 'log', range: [Math.log10(peak) - 10, Math.log10(peak) + 0.3], rangeIsLog: true });
+  else if (logY) yaxis.type = 'log';
+  const xa = byR ? { title: { text: 'r<sub>orb</sub> / a<sub>0</sub>' }, autorange: true } : xaxis;
+  draw('pHorizon', traces, { xaxis: xa, yaxis, shapes: logY ? [] : [hline(0, muted, 'dash', 0.8)],
+       uirevision: (state.run || '') + (byR ? 'ra0' : val('xaxis')) + showN + norm + logY });
+  const last = (y) => { if (!y) return null; for (let i = y.length - 1; i >= 0; i--) if (y[i] !== null) return y[i]; return null; };
+  const sgn = (v) => (v === null ? '–' : (v >= 0 ? '+' : '−') + Math.abs(v).toExponential(2));
+  $('pHorizonSub').innerHTML = (showN
+    ? 'Ṅ<sub>H</sub> through the primary\'s horizon channels (L, m<sub>f</sub>), negative where superradiant'
+    : 'P<sub>H</sub> = m Ω<sub>orb</sub> Ṅ<sub>H</sub>, m = m<sub>f</sub> − m<sub>i</sub>: power the orbit gives the horizon in each channel (negative: returned to the orbit)'
+      + (norm ? ', in q² M<sub>b</sub> / M' : ''))
+    + (logY ? '; dashed: negative' : '')
+    + '. Now ' + h.channels.map((c, k) => `${c} ${sgn(last(ys[k]))}`).join(', ')
+    + (d.info.alone ? '' : ` at r<sub>orb</sub> = ${fmtNum(last(h.r_a0))} a<sub>0</sub>`);
+}
+
 // A run without a companion (secondary_potential = false): one hole at rest, no
 // orbit. Panels and controls that only make sense for a binary are hidden.
 function applyAloneLayout(alone) {
@@ -1497,6 +1546,7 @@ function render() {
     line(s.q, 'q', { color: css('--s3'), width: 1.6, dash: 'dash' }),
   ], { xaxis, yaxis: { title: { text: 'mass' }, type: 'log' } });
   renderSpins(d, xaxis, line, muted);
+  renderHorizon(d, X, xaxis, muted);
   renderLz(d, xaxis, line, ink, muted);
   renderLedger(d, xaxis, line, ink, muted);
 
@@ -1755,12 +1805,13 @@ function renderTiles() {
   const info = d.info, L = d.latest || {};
   const snaps = info.snapshots || [];
   const total = info.num_steps || null;
+  const done = info.steps_done ?? info.rows;   // one diagnostic row per diagnostics_every steps
   let stepSub = (total ? `of ${total - 1} · ` : '') + (info.steps_per_min ? `${fmt(info.steps_per_min, 3)} steps/min` : 'measuring rate…');
   if (total && info.steps_per_min > 0) {
-    const mins = (total - 1 - info.rows) / info.steps_per_min;
+    const mins = (total - 1 - done) / info.steps_per_min;
     stepSub = `of ${total - 1} · ${mins > 90 ? fmt(mins / 60, 2) + ' h' : Math.max(0, Math.round(mins)) + ' min'} left`;
   }
-  const frac = total ? Math.min(1, info.rows / (total - 1)) : null;
+  const frac = total ? Math.min(1, done / (total - 1)) : null;
   const sp = d.series.spins, chiNow = sp ? sp.chi_1.filter(v => v !== null).pop() : null;
   const g = d.series.sg, lastv = (y) => { if (!y) return null; for (let i = y.length - 1; i >= 0; i--) if (y[i] !== null) return y[i]; return null; };
   const firstv = (y) => { if (!y) return null; for (let i = 0; i < y.length; i++) if (y[i] !== null) return y[i]; return null; };
@@ -1773,7 +1824,7 @@ function renderTiles() {
     ['tsg', 'T_SG', fmt(T.measured ? T.measured[1] : null, 3), `paper ${fmt(T.paper ? T.paper[1] : null, 3)} M`, 'i-timer', '--s8'],
   ] : [];
   const tiles = (info.alone ? [
-    ['step', 'Step', info.rows, stepSub, 'i-steps', '--s1', frac],
+    ['step', 'Step', done, stepSub, 'i-steps', '--s1', frac],
     ['t', 'Time t', fmt(L.t, 6), info.self_gravity ? 'no companion · self-gravity' : 'no companion, no orbit', 'i-clock', '--s7'],
     ['R', 'Black hole at x', fmt(L.R, 6), 'at rest', 'i-ruler', '--s1'],
     ['chi', 'Spin χ', chiNow !== null && chiNow !== undefined ? fmt(chiNow, 8) : '–', sp ? `from ${fmt(sp.chi_0[0], 4)}` : 'not evolved', 'i-repeat', '--s3'],
@@ -1783,7 +1834,7 @@ function renderTiles() {
     ['power', 'Ionization power', fmt(L.total_energy_flux, 3), '(M/M_c)P_ion', 'i-flame', '--s2'],
     ['snap', 'Latest snapshot', snaps.length ? snaps[snaps.length - 1] : '–', `${snaps.length} saved`, 'i-camera', '--s5'],
   ] : [
-    ['step', 'Step', info.rows, stepSub, 'i-steps', '--s1', frac],
+    ['step', 'Step', done, stepSub, 'i-steps', '--s1', frac],
     ['t', 'Time t', fmt(L.t, 6), isFinite(L.P) ? `${fmt(L.t / L.P, 4)} orbits` : '', 'i-clock', '--s7'],
     ['R', 'Separation R', fmt(L.R, 6), info.evolving ? 'evolving orbit' : 'fixed orbit', 'i-ruler', '--s1'],
     ['P', 'Period T', fmt(L.P, 5), `Ω = ${fmt(L.Omega, 4)}`, 'i-repeat', '--s3'],
@@ -1900,7 +1951,8 @@ function renderDisk() {
   $('diskBar').innerHTML = parts.map(([, b, c]) => (u.total > 0 && b > 0 ? `<i style="width:${(100 * b / u.total).toFixed(2)}%;background:var(${c})"></i>` : '')).join('');
   $('diskLegend').innerHTML = parts.filter(([, b]) => b > 0).map(([n, b, c]) => `<div><span class="sw" style="background:var(${c})"></span><span>${esc(n)}</span><span>${fmtBytes(b)}</span></div>`).join('');
   if (disk.note && disk.note.run === state.run) $('diskLegend').insertAdjacentHTML('beforeend', `<div style="color:var(--good)">${esc(disk.note.text)}</div>`);
-  $('diskFree').disabled = u.snapshot_count < 2;
+  const dg = u.diag;
+  $('diskFree').disabled = u.snapshot_count < 2 && !(dg && dg.factors.length && dg.rows >= 2);
 }
 function openPrune() {
   const u = disk.usage;
@@ -1908,12 +1960,25 @@ function openPrune() {
   const last = u.steps[u.steps.length - 1];
   $('pruneNow').innerHTML = `${u.snapshot_count} snapshots take ${fmtBytes(u.snapshots)} of ${fmtBytes(u.total)}. The latest one (step ${last}) is always kept: a resumed run restarts from it.`;
   $('pruneKeep').innerHTML = u.steps.slice().reverse().map(s => `<option value="${s}">${s}${s === last ? ' (latest)' : ''}</option>`).join('');
+  // Diagnostics: one row per k steps now; a new stride k m must divide save_every so every snapshot keeps its row.
+  const dg = u.diag, k = dg ? dg.diagnostics_every : 1;
+  const diagOk = !!(dg && dg.factors.length && dg.rows >= 2);
+  $('pruneDiag').innerHTML = diagOk ? dg.factors.map(m => `<option value="${m}">${k * m}</option>`).join('') : '<option>–</option>';
+  if (dg) $('pruneNow').insertAdjacentHTML('beforeend', ` Diagnostics take ${fmtBytes(dg.bytes)}: ${dg.rows} rows, ${k > 1 ? `one every ${k} steps` : 'one per step'}.`);
+  const snapOk = u.snapshot_count >= 2;
+  [['thin', snapOk], ['keep', snapOk], ['diag', diagOk]].forEach(([v, ok]) => {
+    const r = document.querySelector(`input[name="pruneMode"][value="${v}"]`);
+    r.disabled = !ok; r.closest('label').classList.toggle('off', !ok);
+  });
+  const cur = document.querySelector('input[name="pruneMode"]:checked');
+  if (cur.disabled) { const first = document.querySelector('input[name="pruneMode"]:not(:disabled)'); if (first) first.checked = true; }
   $('pruneModal').classList.add('open');
   planPrune();
 }
 function closePrune() { $('pruneModal').classList.remove('open'); }
 function pruneRequest(dry) {
   const mode = document.querySelector('input[name="pruneMode"]:checked').value;
+  if (mode === 'diag') return { run: state.run, factor: +$('pruneDiag').value, dry_run: dry };
   return { run: state.run, mode, every: +$('pruneEvery').value, keep: [+$('pruneKeep').value], dry_run: dry };
 }
 async function postJSON(url, body) {
@@ -1925,6 +1990,7 @@ async function postJSON(url, body) {
 async function planPrune() {
   const seq = ++disk.planSeq, go = $('pruneGo');
   go.disabled = true;
+  if (diagMode()) return planDiag(seq);
   try {
     const p = await postJSON('/api/snapshots/prune', pruneRequest(true));
     if (seq !== disk.planSeq) return;
@@ -1936,8 +2002,33 @@ async function planPrune() {
     go.disabled = !n;
   } catch (e) { if (seq === disk.planSeq) $('prunePlan').textContent = e.message; }
 }
+const diagMode = () => document.querySelector('input[name="pruneMode"]:checked').value === 'diag';
+async function planDiag(seq) {
+  const go = $('pruneGo');
+  try {
+    const p = await postJSON('/api/diagnostics/thin', pruneRequest(true));
+    if (seq !== disk.planSeq) return;
+    $('prunePlan').innerHTML = p.live
+      ? 'The run is still writing its diagnostics. Stop it (or wait two minutes after it ends) before thinning them.'
+      : `Keeps ${p.kept_rows} of ${p.rows} rows in ${p.files.length} files (one every ${p.new_every} steps) and frees about ${fmtBytes(p.saved)}.` +
+        `<small>This cannot be undone. Every snapshot keeps its row and the run can still be resumed; config.toml records diagnostics_every = ${p.new_every}. Snapshots and checkpoint are not touched.</small>`;
+    go.textContent = 'Thin diagnostics';
+    go.disabled = !!p.live || p.kept_rows < 1;
+  } catch (e) { if (seq === disk.planSeq) $('prunePlan').textContent = e.message; }
+}
 async function runPrune() {
   const go = $('pruneGo');
+  if (diagMode()) {
+    go.disabled = true; go.textContent = 'Thinning…';
+    try {
+      const p = await postJSON('/api/diagnostics/thin', pruneRequest(false));
+      disk.usage = p.usage; disk.usage.diag = null; closePrune();
+      disk.note = { run: state.run, text: `Diagnostics thinned to one row every ${p.new_every} steps (about ${fmtBytes(p.saved)} freed)` };
+      state.data = null; loadDisk();
+      refresh();
+    } catch (e) { $('prunePlan').textContent = 'Could not thin: ' + e.message; go.textContent = 'Thin diagnostics'; }
+    return;
+  }
   go.disabled = true; go.textContent = 'Deleting…';
   try {
     const p = await postJSON('/api/snapshots/prune', pruneRequest(false));
@@ -3543,6 +3634,7 @@ document.querySelectorAll('input[name="pruneMode"]').forEach(r => r.addEventList
 $('pruneEvery').addEventListener('input', planPrune); $('pruneKeep').addEventListener('change', () => { document.querySelector('input[name="pruneMode"][value="keep"]').checked = true; planPrune(); });
 $('pruneEvery').addEventListener('focus', () => { document.querySelector('input[name="pruneMode"][value="thin"]').checked = true; planPrune(); });
 $('pruneGo').onclick = runPrune;
+$('pruneDiag').addEventListener('change', () => { document.querySelector('input[name="pruneMode"][value="diag"]').checked = true; planPrune(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePrune(); });
 setInterval(loadDisk, 30000);
 $('modal').onclick = (e) => { if (e.target === $('modal')) closeModal(); };

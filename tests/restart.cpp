@@ -4,9 +4,13 @@
 #include "RadialGrid.hpp"
 #include "TestUtils.hpp"
 #include <omp.h>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <vector>
+#include <string>
+#include <sstream>
 
 namespace fs = std::filesystem;
 using test::require;
@@ -174,6 +178,8 @@ void resume_with_dipolar_absorption()
     require(spins.size() == 40 && spins.back().size() == 4, "spins.txt has the wrong shape");
     require(spins.back()[0] != 0.4 && spins.back()[1] != -0.3 && spins.back()[2] != 0.0 && spins.back()[3] != 0.0,
             "Spins did not evolve: the dipolar resume test is vacuous");
+    require(contents(reference / "horizon_power.txt") == contents(interrupted / "horizon_power.txt"),
+            "horizon_power.txt differs from the uninterrupted run");
     require_identical(reference, interrupted);
     for (const char *name : {"spins.txt", "mass_budget.txt", "M_1.txt", "q.txt", "R_orb.txt", "norms.txt"})
         require(max_difference(reference / name, no_checkpoint / name) < 2e-4,
@@ -188,6 +194,8 @@ void resume_evolving_orbit_primary_frame()
     const fs::path interrupted = new_run("interrupted", 25);
     resume_run(interrupted, 41);
     primary = dipolar = false;
+    require(contents(reference / "horizon_power.txt") == contents(interrupted / "horizon_power.txt"),
+            "horizon_power.txt differs from the uninterrupted run");
     require_identical(reference, interrupted);
     const auto R = test::read_rows(reference / "R_orb.txt");
     require(R.back()[0] != R.front()[0], "The orbit did not evolve in the primary frame");
@@ -203,6 +211,39 @@ void resume_run_without_mass_budget()
     fs::remove(old / "mass_budget.txt");
     resume_run(old, 41);
     require(!fs::exists(old / "mass_budget.txt"), "Resume created mass_budget.txt in an old run");
+    for (const char *name : diagnostics)
+        require(contents(reference / name) == contents(old / name), std::string("Resume changed ") + name);
+}
+
+void resume_run_without_horizon_power()
+{
+    // A run from before horizon_power.txt: the kept rows are padded with NaN, the rest is
+    // written as in a new run, and nothing else changes.
+    test::ScratchDir dir("resume_no_horizon_power");
+    const fs::path reference = new_run("reference", 41);
+    const fs::path old = new_run("old", 25);
+    fs::remove(old / "horizon_power.txt");
+    resume_run(old, 41);
+    // Compared as text: the padding is written as "nan", which operator>> does not read.
+    const auto lines = [](const fs::path &path) {
+        std::ifstream in(path);
+        std::vector<std::string> out;
+        for (std::string line; std::getline(in, line);)
+            out.push_back(line);
+        return out;
+    };
+    const auto padded = lines(old / "horizon_power.txt"), full = lines(reference / "horizon_power.txt");
+    require(padded.size() == 40 && full.size() == 40, "horizon_power.txt has the wrong row count after resume");
+    for (std::size_t k = 0; k < 40; ++k) {
+        if (k < 20) {
+            std::istringstream row(padded[k]);
+            int count = 0;
+            for (std::string word; row >> word; ++count)
+                require(word == "nan" || word == "-nan", "Rows before the snapshot are not padded with NaN");
+            require(count == 12, "Padded horizon_power.txt row has the wrong width");
+        } else
+            require(padded[k] == full[k], "Rows after the snapshot differ from the uninterrupted run");
+    }
     for (const char *name : diagnostics)
         require(contents(reference / name) == contents(old / name), std::string("Resume changed ") + name);
 }
@@ -297,6 +338,7 @@ int main()
                          std::pair{"exact resume, stretched grid and pruning", &exact_resume_stretched_and_pruned},
                          std::pair{"exact resume with dipolar absorption", &resume_with_dipolar_absorption},
                          std::pair{"resume a run without mass_budget.txt", &resume_run_without_mass_budget},
+                         std::pair{"resume a run without horizon_power.txt", &resume_run_without_horizon_power},
                          std::pair{"resume after a crash mid-write", &resume_after_crash_mid_write},
                          std::pair{"resume without checkpoint", &resume_without_checkpoint},
                          std::pair{"skip incomplete snapshot", &skips_incomplete_snapshot},

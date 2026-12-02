@@ -106,6 +106,8 @@ void CrankNicolsonModes::save_snapshot(int step_id, const Eigen::VectorXcd &psi,
 
 void CrankNicolsonModes::write_quantity_line_modes(const std::vector<double> &quantity, std::ofstream &quantity_file)
 {
+    if (!write_diagnostics_row)
+        return;
     std::string line;
     line.reserve(quantity.size() * 20);
     for (size_t i = 0; i < quantity.size(); i++)
@@ -120,6 +122,8 @@ void CrankNicolsonModes::write_quantity_line_modes(const std::vector<double> &qu
 
 void CrankNicolsonModes::write_quantity_line(const double &quantity, std::ofstream &quantity_file)
 {
+    if (!write_diagnostics_row)
+        return;
     std::string line;
     append_number(line, quantity, 12, true);
     line += '\n';
@@ -131,7 +135,7 @@ void CrankNicolsonModes::flush_diagnostics()
     for (auto* stream : {&flux_file, &energy_flux_file, &energy_file,
                          &norms_file, &time_file, &energy_modes_file, &R_file,
                          &theta_file, &Omega_file, &p_bin_file, &p_bin_inst_file,
-                         &d_V_bin_dt_file, &M_1_file, &q_file, &mass_budget_file, &Lz_abs_file, &spins_file, &Lz_budget_file, &cap_modes_file, &self_gravity_file, &levels_file, &auger_probe_file, &absorbed_channels_file, &momentum_file})
+                         &d_V_bin_dt_file, &M_1_file, &q_file, &mass_budget_file, &Lz_abs_file, &spins_file, &Lz_budget_file, &cap_modes_file, &self_gravity_file, &levels_file, &auger_probe_file, &absorbed_channels_file, &momentum_file, &horizon_power_file})
         if (stream->is_open())
             stream->flush();
 }

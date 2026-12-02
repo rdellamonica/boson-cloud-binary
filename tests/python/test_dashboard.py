@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -312,6 +313,24 @@ def test_run_loader(dash, folder):
     assert run.norms.shape == (ROWS, len(MODES)) and run.t.shape == (ROWS,), "array shapes"
     assert np.allclose(run.cloud_mass, np.array(payload["series"]["M_c"], float), rtol=1e-6), "cloud mass"
     assert run.snapshot.step == 20 and abs(run.snapshot.t - run.t[19]) < 1e-12, "last snapshot and its time"
+    # horizon_power.txt (real runs with absorption): loader columns and the dashboard's horizon series agree.
+    horizon = payload["series"]["horizon"]
+    if os.path.exists(os.path.join(folder, "horizon_power.txt")):
+        assert run.P_H_norm_00.shape == (ROWS,) and run.horizon_power.shape == (ROWS, 12), "horizon_power columns"
+        assert horizon["channels"] == ["(0,0)", "(1,+1)", "(1,-1)"], "horizon channels"
+        for k, name in enumerate(("00", "1p1", "1m1")):
+            for key, col in (("Ndot", "Ndot_H_"), ("P", "P_H_"), ("P_norm", "P_H_norm_")):
+                got = np.array([np.nan if v is None else v for v in horizon[key][k]], float)
+                assert np.allclose(got, getattr(run, col + name), rtol=1e-8, equal_nan=True), f"horizon {key} {name}"
+        assert np.allclose(np.array(horizon["r_a0"], float), run.r_orb_a0, rtol=1e-8), "r_orb / a0"
+        # P_H = (m_f - m_i) Omega_z Ndot_H, m_i = [atom] m (default 1).
+        m_i = int(run.config["atom"].get("m", 1))
+        for name, m_f in (("00", 0), ("1p1", 1), ("1m1", -1)):
+            expected = (m_f - m_i) * run.Omega_z * getattr(run, "Ndot_H_" + name)
+            assert np.allclose(getattr(run, "P_H_" + name), expected, rtol=1e-10, atol=1e-300), f"P_H of {name}"
+        assert np.any(run.Ndot_H_00 > 0), "horizon_power test is vacuous"
+    else:
+        assert horizon is None, "horizon series without horizon_power.txt"
     psi = dash.load_snapshot(dash.get_run(folder), 20)
     assert np.array_equal(run.snapshot.psi, psi), "snapshot differs from the dashboard's"
     assert np.array_equal(run.snapshot.U(*MODES[1]), psi[1]), "U(l, m)"
@@ -624,6 +643,116 @@ def test_http_endpoints(dash, root, folder):
         server.server_close()
 
 
+def test_diagnostics_thinning(dash, solver):
+    # Free space: keep one diagnostic row in every m, record diagnostics_every in config.toml.
+    spec = importlib.util.spec_from_file_location("run_loader", os.path.join(REPO, "dashboard", "run_loader.py"))
+    loader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loader)
+    text = dash.set_config_value("[a]\nx = 1\n[simulation]\ndt = 2\n[b]\ny = 2\n", "simulation", "diagnostics_every", 5)
+    assert dash.tomllib.loads(text) == {"a": {"x": 1}, "simulation": {"dt": 2, "diagnostics_every": 5}, "b": {"y": 2}}, text
+    text = dash.set_config_value(text, "simulation", "diagnostics_every", 10)
+    assert dash.tomllib.loads(text)["simulation"]["diagnostics_every"] == 10 and text.count("diagnostics_every") == 1
+    assert dash.tomllib.loads(dash.set_config_value("[a]\nx = 1", "simulation", "k", 2))["simulation"] == {"k": 2}
+
+    def age(folder):  # a finished run: nothing written for an hour
+        old = os.path.getmtime(os.path.join(folder, "t.txt")) - 3600
+        for name in os.listdir(folder):
+            os.utime(os.path.join(folder, name), (old, old))
+
+    with tempfile.TemporaryDirectory() as other:
+        folder = os.path.realpath(synthetic_run(other))   # 20 rows, snapshots 0, 10, 20
+        t0 = np.loadtxt(os.path.join(folder, "t.txt"))
+        norms0 = np.loadtxt(os.path.join(folder, "norms.txt"))
+        run = dash.get_run(folder)
+        plan = dash.diagnostics_plan(run)
+        assert plan["factors"] == [2, 5, 10] and plan["rows"] == ROWS and plan["diagnostics_every"] == 1, plan
+        assert plan["live"], "a run written just now should count as live"
+        try:
+            dash.thin_diagnostics(run, 2)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("thinned a live run")
+        age(folder)
+        try:
+            dash.diagnostics_plan(run, 3)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted a factor that does not divide save_every")
+        dash.thin_diagnostics(run, 2)
+        run = dash.get_run(folder)
+        assert run.config["simulation"]["diagnostics_every"] == 2, "config.toml not updated"
+        assert np.array_equal(np.loadtxt(os.path.join(folder, "t.txt")), t0[1::2]), "t.txt rows"
+        assert np.array_equal(np.loadtxt(os.path.join(folder, "norms.txt")), norms0[1::2]), "norms.txt rows"
+        assert time_ok(folder), "thinning should keep the run's modification time"
+        info = dash.data_payload(run, 0, 10 ** 6)["info"]
+        assert info["steps_done"] == ROWS and info["rows"] == ROWS // 2, info
+        assert info["snapshot_t"] == [0.0, float(t0[9]), float(t0[19])], info["snapshot_t"]
+        assert dash.snapshot_orbit(run, 10)[0] == float(t0[9]), "snapshot orbit row"
+        lr = loader.load_run(folder, step=10)
+        assert lr.diagnostics_every == 2 and lr.n_rows == ROWS // 2 and lr.snapshot.t == float(t0[9]), "run_loader rows"
+        assert list(lr.steps[:3]) == [2, 4, 6]
+        dash.thin_diagnostics(run, 5)   # twice: 2 * 5 = 10 steps per row
+        run = dash.get_run(folder)
+        assert run.config["simulation"]["diagnostics_every"] == 10 and dash.diagnostics_plan(run)["factors"] == []
+        assert np.array_equal(np.loadtxt(os.path.join(folder, "t.txt")), t0[9::10]), "t.txt after a second thinning"
+
+    if not solver:
+        return
+    # A real run: thin at step 20, resume to 40, and compare with a run written thinned from the start.
+    with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+        folder = os.path.realpath(real_run(a, solver))
+        age(folder)
+        dash.thin_diagnostics(dash.get_run(folder), 5)
+        cfg = os.path.join(folder, "config.toml")
+        with open(cfg) as f:
+            text = f.read()
+        with open(cfg, "w") as f:
+            f.write(text.replace("num_steps = 21", "num_steps = 41"))
+        done = subprocess.run([solver, folder], capture_output=True, text=True)
+        assert done.returncode == 0, f"resume failed:\n{done.stdout}\n{done.stderr}"
+        global CONFIG
+        saved = CONFIG
+        CONFIG = CONFIG.replace("num_steps = 21", "num_steps = 41").replace("[simulation]", "[simulation]\ndiagnostics_every = 5")
+        try:
+            direct = os.path.realpath(real_run(b, solver))
+        finally:
+            CONFIG = saved
+        compared = 0
+        for name in dash.ROW_FILES:
+            path = os.path.join(direct, name + ".txt")
+            if os.path.exists(path) and os.path.getsize(path):
+                with open(path, "rb") as x, open(os.path.join(folder, name + ".txt"), "rb") as y:
+                    assert x.read() == y.read(), f"{name}.txt: thinned + resumed differs from a thinned run"
+                compared += 1
+        assert compared >= 10 and len(np.loadtxt(os.path.join(direct, "t.txt"))) == 8, "rows of the direct run"
+
+        # Without checkpoint.bin: the orbit is rebuilt from the thinned rows, close but not bitwise.
+        with tempfile.TemporaryDirectory() as c:
+            folder = os.path.realpath(real_run(c, solver))
+            age(folder)
+            dash.thin_diagnostics(dash.get_run(folder), 5)
+            os.rename(os.path.join(folder, "checkpoint.bin"), os.path.join(c, "checkpoint.bin"))
+            cfg = os.path.join(folder, "config.toml")
+            with open(cfg) as f:
+                text = f.read()
+            with open(cfg, "w") as f:
+                f.write(text.replace("num_steps = 21", "num_steps = 41"))
+            done = subprocess.run([solver, folder], capture_output=True, text=True)
+            assert done.returncode == 0, f"resume without checkpoint failed:\n{done.stdout}\n{done.stderr}"
+            assert "shifted by" in done.stdout, "the power average was not matched to the stored p_bin"
+            for name, tol in (("t", 1e-4), ("R_orb", 2e-4), ("norms", 1e-4)):
+                x = np.loadtxt(os.path.join(direct, name + ".txt"))
+                y = np.loadtxt(os.path.join(folder, name + ".txt"))
+                assert x.shape == y.shape and np.max(np.abs(x - y)) <= tol * np.max(np.abs(x)), \
+                    f"{name}.txt: rebuilt restart off by {np.max(np.abs(x - y)) / np.max(np.abs(x)):.2e}"
+
+
+def time_ok(folder):
+    return time.time() - os.path.getmtime(os.path.join(folder, "t.txt")) > 1000
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--solver", help="GravitationalMolecule executable; without it a folder is written by hand")
@@ -649,8 +778,9 @@ def main():
                  lambda: test_snapshot_payload(dash, folder),
                  lambda: test_projection(dash, folder),
                  lambda: test_zip_export(dash, root, folder),
-                 lambda: test_http_endpoints(dash, root, folder)]
-        names = ["discovery", "data payload", "pruning payload", "spin payload", "no-companion payload", "L_z budget payload", "snapshot cleanup", "default dt", "scalar payload", "run loader", "snapshot payload", "projection", "zip export", "http endpoints"]
+                 lambda: test_http_endpoints(dash, root, folder),
+                 lambda: test_diagnostics_thinning(dash, os.path.abspath(args.solver) if args.solver else None)]
+        names = ["discovery", "data payload", "pruning payload", "spin payload", "no-companion payload", "L_z budget payload", "snapshot cleanup", "default dt", "scalar payload", "run loader", "snapshot payload", "projection", "zip export", "http endpoints", "diagnostics thinning"]
         for name, test in zip(names, tests):
             try:
                 test()

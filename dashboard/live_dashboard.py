@@ -120,6 +120,8 @@ class Run:
         self.Lz_budget = GrowingTable(os.path.join(folder, "Lz_budget.txt"))
         # Orbital L_z taken by the sinks per step, the approximate budget's absorbed part.
         self.Lz_abs = GrowingTable(os.path.join(folder, "Lz_absorbed_rate.txt"))
+        # Primary's horizon channels (0,0), (1,+1), (1,-1): rates and orbital power (runs with absorption).
+        self.horizon = GrowingTable(os.path.join(folder, "horizon_power.txt"))
         # Self-gravity runs: E_self and hole acceleration, level occupations, Auger amplitudes,
         # absorbed mass per horizon channel (see sg_payload).
         self.sg_tables = {name: GrowingTable(os.path.join(folder, name + ".txt"))
@@ -169,6 +171,7 @@ class Run:
         self.spins.update()
         self.Lz_budget.update()
         self.Lz_abs.update()
+        self.horizon.update()
         for table in self.sg_tables.values():
             table.update()
         rows = min(t.rows for t in self.tables.values())
@@ -434,6 +437,17 @@ def run_setup(cfg, text, r, n_modes):
     if self_gravity_on(cfg):
         summary.insert(0, ["Self-gravity", "recoil" if (cfg.get("self_gravity") or {}).get("recoil", True) else "no recoil"])
     return {"groups": groups, "badges": badges, "summary": summary, "toml": text}
+
+
+def diag_every(cfg):
+    """Steps per diagnostic row ([simulation] diagnostics_every, default 1): row k is
+    written by step (k + 1) * diag_every, so snapshot s sits at row s // diag_every - 1."""
+    return max(1, int(cfg.get("simulation", {}).get("diagnostics_every", 1)))
+
+
+def snapshot_row(cfg, step):
+    """Diagnostic row of snapshot `step`, or -1 for step 0 (t = 0, no row)."""
+    return step // diag_every(cfg) - 1
 
 
 def get_run(folder):
@@ -712,6 +726,26 @@ def finite_or_none(value):
     return value if isinstance(value, (int, float)) and math.isfinite(value) else None
 
 
+HORIZON_CHANNELS = ["(0,0)", "(1,+1)", "(1,-1)"]
+
+
+def horizon_series(H, idx):
+    """Per channel (L, m_f) of the primary's horizon, from horizon_power.txt: Ndot_H, the orbital
+    power P_H = (m_f - m_i) Omega_z Ndot_H and P_H / (q^2 M_b / M1) (Figs. 5-6 of the notes), with
+    r_orb / a0. None when the run has no such file (no absorption, or written before it existed)."""
+    if H is None:
+        return None
+    c = lambda a: clean(a, 9)
+    return {
+        "channels": HORIZON_CHANNELS,
+        "r_a0": c(H[idx, 1]),
+        "M_b": c(H[idx, 2]),
+        "Ndot": [c(H[idx, 3 + k]) for k in range(3)],
+        "P": [c(H[idx, 6 + k]) for k in range(3)],
+        "P_norm": [c(H[idx, 9 + k]) for k in range(3)],
+    }
+
+
 def spin_series(Sp, chi0, idx, M_1=None, M_2=None, q0=0.0):
     """Spins of the two holes and the spin angular momentum they absorbed through the
     dipolar channels. None unless the run evolves the spins (see data_payload)."""
@@ -979,6 +1013,9 @@ def data_payload(run, window_orbits, max_points):
             "folder": run.folder,
             "name": os.path.basename(run.folder),
             "rows": rows,
+            # Steps done: each diagnostic row stands for diagnostics_every steps.
+            "diagnostics_every": diag_every(cfg),
+            "steps_done": rows * diag_every(cfg),
             "modes": [list(md) for md in modes],
             "initial_mode": list(initial),
             "evolving": evolving,
@@ -996,7 +1033,7 @@ def data_payload(run, window_orbits, max_points):
         }
         hist = run.rate_history
         if len(hist) >= 2 and hist[-1][0] > hist[0][0]:
-            info["steps_per_min"] = 60 * (hist[-1][1] - hist[0][1]) / (hist[-1][0] - hist[0][0])
+            info["steps_per_min"] = 60 * diag_every(cfg) * (hist[-1][1] - hist[0][1]) / (hist[-1][0] - hist[0][0])
         if rows < 2:
             return {"info": info, "ready": False}
 
@@ -1015,6 +1052,8 @@ def data_payload(run, window_orbits, max_points):
         Sp_all = run.spins.array()
         J_abs = (Sp_all[:rows, 2] + Sp_all[:rows, 3]
                  if Sp_all.ndim == 2 and Sp_all.shape[0] >= rows and Sp_all.shape[1] >= 4 else None)
+        Hz = run.horizon.array()
+        Hz = Hz[:rows] if Hz.ndim == 2 and Hz.shape[0] >= rows and Hz.shape[1] >= 12 else None
         Lz_rate = run.Lz_abs.array()
         Lz_rate = Lz_rate[:rows, 0] if Lz_rate.ndim == 2 and Lz_rate.shape[0] >= rows else np.zeros(rows)
         self_gravity = self_gravity_on(cfg) or run.sg_tables["auger_probe"].rows > 0
@@ -1066,8 +1105,9 @@ def data_payload(run, window_orbits, max_points):
 
     P_last = 2 * math.pi / Omega[-1] if Omega[-1] > 0 else float("nan")
 
-    # Time of each snapshot: step s ends at diagnostic row s - 1 (step 0 is t = 0).
-    info["snapshot_t"] = [float(t[s - 1]) if 0 < s <= len(t) else 0.0 if s == 0 else None
+    # Time of each snapshot: step s ends at diagnostic row s // diagnostics_every - 1 (step 0 is t = 0).
+    info["snapshot_t"] = [0.0 if s == 0 else float(t[snapshot_row(cfg, s)])
+                          if 0 <= snapshot_row(cfg, s) < len(t) else None
                           for s in info["snapshots"]]
 
     # Mode selection: drop the initial mode, and drop modes
@@ -1099,13 +1139,13 @@ def data_payload(run, window_orbits, max_points):
     with np.errstate(divide="ignore", invalid="ignore"):
         e_per_mode = energy_modes / norms
 
-    # Evolved modes with pruning. Diagnostic row k is written by step k + 1,
+    # Evolved modes with pruning. Diagnostic row k is written by step (k + 1) * diagnostics_every,
     # and a logged set is in effect from its step on.
     pruning = None
     log = run.active_modes()
     if log is not None:
         change_steps, sets = log
-        which = np.searchsorted(change_steps, np.asarray(idx) + 1, side="right") - 1
+        which = np.searchsorted(change_steps, (np.asarray(idx) + 1) * diag_every(cfg), side="right") - 1
         active = sets[np.clip(which, 0, None)]
         active[which < 0] = True  # rows before the first entry: every mode
         pruning = {
@@ -1145,6 +1185,7 @@ def data_payload(run, window_orbits, max_points):
         "M_c": clean(Mc[idx], 10),
         "budget": mass_budget(Mc, ionized, B, M_ref, idx),
         "spins": spin_series(Sp, chi0, idx, M_1, None if alone else q_arr * M_1, 0.0 if alone else q0),
+        "horizon": horizon_series(Hz, idx),
         "Lz": Lz,
         "q": None if alone else clean(q_arr[idx], 10),
         "norms": [clean(norms[i][idx]) for i in range(len(modes))],
@@ -1299,12 +1340,12 @@ def field_values(psi, modes, active, g, equator=False):
 # ----------------------------------------------------------------------------
 
 def snapshot_orbit(run, step):
-    """(t, R, theta, q) when snapshot `step` was written (diagnostic row step-1)."""
+    """(t, R, theta, q) when snapshot `step` was written (diagnostic row snapshot_row)."""
     cfg = run.config
     with run.lock:
         rows = run.update()
-        if 1 <= step <= rows:
-            row = step - 1
+        row = snapshot_row(cfg, step)
+        if step >= 1 and 0 <= row < rows:
             if at_origin(cfg):
                 return float(run.tables["t"].array()[row, 0]), 0.0, 0.0, 0.0
             return tuple(float(run.tables[k].array()[row, 0]) for k in ("t", "R_orb", "theta_orb", "q"))
@@ -1568,11 +1609,11 @@ def _snapshot_payload(run, step, r_plot, n_grid, mode_set, radiative, plane="xy"
     psi = load_snapshot(run, step)
     r, modes = run.r, run.modes
 
-    # Snapshot n is written by step n, i.e. diagnostic row n-1.
+    # Snapshot n is written by step n, i.e. diagnostic row n // diagnostics_every - 1.
     with run.lock:
         rows = run.update()
-        if step >= 1 and step <= rows:
-            row = step - 1
+        row = snapshot_row(cfg, step)
+        if step >= 1 and 0 <= row < rows:
             t_s = float(run.tables["t"].array()[row, 0])
             R_s = float(run.tables["R_orb"].array()[row, 0])
             th_s = float(run.tables["theta_orb"].array()[row, 0])
@@ -1802,6 +1843,140 @@ def delete_snapshots(run, delete):
     return files, freed
 
 
+# Files with one row per diagnostic step (the solver's write_quantity_line outputs).
+# Thinning keeps every m-th row of each; anything else in the folder is left alone.
+ROW_FILES = SCALAR_FILES + MODE_FILES + [
+    "mass_budget", "Lz_budget", "Lz_absorbed_rate", "spins", "cap_modes", "horizon_power",
+    "self_gravity", "levels", "auger_probe", "absorbed_channels", "momentum"]
+LIVE_SECONDS = 120  # a run whose t.txt changed this recently is taken to be running
+
+
+def count_lines(path):
+    """Complete (newline-terminated) lines in a file."""
+    n = 0
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 22):
+            n += chunk.count(b"\n")
+    return n
+
+
+def diagnostics_factors(cfg):
+    """Thinning factors m >= 2 that keep a row at every snapshot: save_every % (k m) == 0."""
+    k = diag_every(cfg)
+    per = int(cfg.get("simulation", {}).get("save_every", 50)) // k
+    return [m for m in range(2, per + 1) if per % m == 0]
+
+
+def diagnostics_plan(run, factor=None):
+    """What thinning the diagnostics by `factor` would do: files, rows kept, bytes saved.
+    Without a factor, only the current state (stride, rows, allowed factors, size)."""
+    cfg = run.config
+    k = diag_every(cfg)
+    files = []
+    for name in ROW_FILES:
+        path = os.path.join(run.folder, name + ".txt")
+        try:
+            size = os.stat(path).st_size
+        except OSError:
+            continue
+        if size:
+            files.append({"name": name + ".txt", "bytes": size, "rows": count_lines(path)})
+    # Every file starts at step 1 (the solver pads files switched on later), but optional
+    # ones can stop early (switched off on a resume): the core tables set the row count.
+    core = {n + ".txt" for n in SCALAR_FILES + MODE_FILES}
+    rows = min((f["rows"] for f in files if f["name"] in core), default=0)
+    out = {"diagnostics_every": k, "rows": rows, "steps": rows * k,
+           "factors": diagnostics_factors(cfg), "bytes": sum(f["bytes"] for f in files),
+           "files": files, "live": time.time() - run.last_modified() < LIVE_SECONDS}
+    if factor is not None:
+        m = int(factor)
+        if m not in out["factors"]:
+            raise ValueError(f"factor {m} is not allowed: save_every / diagnostics_every = "
+                             f"{int(cfg['simulation'].get('save_every', 50)) // k} must be a multiple of it")
+        kept = rows // m
+        out.update(factor=m, new_every=k * m, kept_rows=kept,
+                   saved=sum(f["bytes"] - f["bytes"] * (min(f["rows"], rows) // m) // f["rows"]
+                             for f in files if f["rows"]))
+    return out
+
+
+def set_config_value(text, section, key, value):
+    """config.toml text with `key = value` set in [section] (added if missing)."""
+    lines = text.splitlines(keepends=True)
+    head = re.compile(r"^\s*\[\s*([^\]]+?)\s*\]\s*(#.*)?$")
+    start = end = None
+    for i, line in enumerate(lines):
+        m = head.match(line)
+        if m:
+            if start is not None:
+                end = i
+                break
+            if m.group(1) == section:
+                start = i
+    if start is None:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        return "".join(lines) + f"\n[{section}]\n{key} = {value}\n"
+    end = len(lines) if end is None else end
+    keyre = re.compile(rf"^(\s*){re.escape(key)}\s*=")
+    for i in range(start + 1, end):
+        if keyre.match(lines[i]):
+            lines[i] = f"{keyre.match(lines[i]).group(1)}{key} = {value}\n"
+            return "".join(lines)
+    lines.insert(start + 1, f"{key} = {value}\n")
+    return "".join(lines)
+
+
+def thin_diagnostics(run, factor):
+    """Keep one diagnostic row in every `factor`: the rows of steps that are multiples of
+    diagnostics_every * factor, so every snapshot keeps its row and a resume still works.
+    Rows past the shortest core table (a step cut short) are dropped. Records the new stride in
+    the run's config.toml. Refuses a run that is still writing."""
+    plan = diagnostics_plan(run, factor)
+    if plan["live"]:
+        raise RuntimeError("the run is still writing (t.txt changed less than "
+                           f"{LIVE_SECONDS} s ago): stop it before thinning its diagnostics")
+    m, rows = plan["factor"], plan["rows"]
+    stamps, temps = {}, []
+    try:
+        for f in plan["files"]:
+            path = os.path.join(run.folder, f["name"])
+            st = os.stat(path)
+            stamps[path] = (st.st_atime, st.st_mtime)
+            fd, tmp = tempfile.mkstemp(prefix="." + f["name"] + ".", dir=run.folder)
+            temps.append((tmp, path))
+            with open(path, "rb") as src, os.fdopen(fd, "wb") as dst:
+                for i, line in enumerate(src):
+                    if i >= rows or not line.endswith(b"\n"):
+                        break
+                    if (i + 1) % m == 0:
+                        dst.write(line)
+            os.chmod(tmp, st.st_mode & 0o777)
+    except BaseException:
+        for tmp, _ in temps:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+    for tmp, path in temps:
+        os.replace(tmp, path)
+        os.utime(path, stamps[path])  # keep the run's age: thinning is not new output
+    cfg_path = os.path.join(run.folder, "config.toml")
+    with open(cfg_path, encoding="utf-8") as f:
+        text = f.read()
+    st = os.stat(cfg_path)
+    text = set_config_value(text, "simulation", "diagnostics_every", plan["new_every"])
+    tomllib.loads(text)  # never leave a config the solver cannot read
+    with open(cfg_path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(cfg_path + ".tmp", cfg_path)
+    os.utime(cfg_path, (st.st_atime, st.st_mtime))
+    with RUNS_LOCK:  # reload: config, tables and caches all change
+        RUNS.pop(os.path.realpath(run.folder), None)
+    return plan
+
+
 def run_tag(folder):
     """Folder name for a run in a multi-run zip, e.g. q0.01_R40_Mc0.01_counter."""
     b = run_brief(folder)
@@ -1902,6 +2077,16 @@ class Handler(BaseHTTPRequestHandler):
                     files, freed = delete_snapshots(run, delete)
                     plan.update(deleted_files=files, freed=freed, usage=disk_usage(run.folder))
                 self.send(200, json.dumps(plan))
+            elif url.path == "/api/diagnostics/thin":
+                # {"run": folder, "factor": m, "dry_run": bool}
+                run = self.run_from({"run": [body.get("run")]})
+                if body.get("dry_run", True):
+                    plan = diagnostics_plan(run, body.get("factor"))
+                else:
+                    plan = thin_diagnostics(run, body.get("factor"))
+                    plan["usage"] = disk_usage(run.folder)
+                    plan["done"] = True
+                self.send(200, json.dumps(plan))
             else:
                 self.send(404, json.dumps({"error": "not found"}))
         except Exception as exc:
@@ -1954,7 +2139,10 @@ class Handler(BaseHTTPRequestHandler):
                 radiative = json.loads(qs.get("radiative", ["[]"])[0])
                 self.send(200, json.dumps(volume_payload(run, step, r_plot, n, qs.get("set", ["all"])[0], radiative)))
             elif url.path == "/api/disk":
-                self.send(200, json.dumps(disk_usage(self.run_from(qs).folder)))
+                run = self.run_from(qs)
+                usage = disk_usage(run.folder)
+                usage["diag"] = diagnostics_plan(run)
+                self.send(200, json.dumps(usage))
             elif url.path == "/api/projection":
                 run = self.run_from(qs)
                 self.send(200, json.dumps(projection_payload(run, qs.get("center", ["primary"])[0])))

@@ -7,11 +7,11 @@
 
 namespace
 {
-/// Quadrupole gravitational-wave decay rate of a circular orbit, dR/dt.
-double dR_dt_GW(double R, double M1, double M2)
-{
-    return -(64.0 / 5.0) * M1 * M2 * (M1 + M2) / std::pow(R, 3);
-}
+    /// Quadrupole gravitational-wave decay rate of a circular orbit, dR/dt.
+    double dR_dt_GW(double R, double M1, double M2)
+    {
+        return -(64.0 / 5.0) * M1 * M2 * (M1 + M2) / std::pow(R, 3);
+    }
 } // namespace
 
 double CrankNicolsonModes::orbit_ramp_factor(double time) const
@@ -41,6 +41,8 @@ void CrankNicolsonModes::update_time_dependent_increment(double orbit_dt)
         Mdot2 = get_absorption_rate_2(psi_mid);
         Jdot1 = absorbed_spin_rate(1, psi_mid);
         Jdot2 = absorbed_spin_rate(2, psi_mid);
+
+        write_quantity_line_modes({Mdot1, Mdot2}, absorption_rates_file);
     }
 
     if (isolated_black_hole)
@@ -61,7 +63,10 @@ void CrankNicolsonModes::update_time_dependent_increment(double orbit_dt)
     // R * (Mdot1 / M1 + Mdot2 / M2), is not included.
     const double dR_dt = (dR_dt_gw + dR_dt_cloud) * ramp;
 
-    R += dR_dt * orbit_dt;
+    if (evolve_orbit)
+    {
+        R += dR_dt * orbit_dt;
+    }
 
     // J_a = chi_a M_a^2 takes the dipolar spin flux; chi_a follows the new mass.
     const double J1 = chi1 * M1 * M1 + Jdot1 * orbit_dt;

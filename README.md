@@ -221,6 +221,7 @@ Every key is optional; the defaults are in [`include/Config.hpp`](include/Config
 | `[simulation]` | `dt` | Timestep during the startup ramp (and always on a fixed orbit); if omitted, the initial period `P0` divided by `steps_per_period` |
 | | `num_steps` / `num_periods` | Run length in steps, or in initial orbital periods if `num_steps = 0` |
 | | `save_every` | Snapshot and checkpoint interval in steps |
+| | `diagnostics_every` | Write the per-step diagnostic files (`t.txt`, `norms.txt`, the budgets, ...) only every this many steps, to keep them small on long runs (default `1`). `save_every` must be a multiple of it, so every snapshot has its row: row k is written by step `(k + 1) * diagnostics_every`, and snapshot `s` sits at row `s / diagnostics_every - 1`. The evolution, and resuming, are unaffected. The dashboard's *Free space…* tool can also thin an existing run's diagnostics, which updates this key in the run's `config.toml` |
 | | `l_max` | Largest multipole; only modes with even `l - m` are evolved |
 | | `r_ex` | Extraction radius for the fluxes and for the inner-region integrals |
 | | `ramp_periods` | Startup ramp length, in initial orbital periods |
@@ -256,7 +257,7 @@ Each run writes a `Simulation_YYYY_MM_DD_HH_MM_SS/` folder with
 - `config.toml`, `r.txt` (radial nodes) and `modes.txt` (mode order),
 - `psi/snapshot_NNNNNN.txt`: the state every `save_every` steps, as `Re Im` lines
   ordered mode by mode,
-- one row per step in `t.txt`, `R_orb.txt`, `theta_orb.txt`, `Omega_orb.txt`,
+- one row per step (per `diagnostics_every` steps) in `t.txt`, `R_orb.txt`, `theta_orb.txt`, `Omega_orb.txt`,
   `M_1.txt`, `q.txt`, `energy.txt`, `p_bin.txt` (phase-averaged binary power),
   `p_bin_inst.txt` and `dV_bin_dt.txt`,
 - one row per step and one column per mode in `flux.txt`, `energy_flux.txt`,
@@ -271,6 +272,18 @@ Each run writes a `Simulation_YYYY_MM_DD_HH_MM_SS/` folder with
   `chi_1 chi_2 J_absorbed_1 J_absorbed_2`; the absorbed masses in
   `mass_budget.txt` then include the dipolar part). With `evolve_orbit` the
   dashboard shows it in a *Black-hole spins* panel, as chi or as J = chi M^2 (hidden for every other run),
+- with `absorption`, `horizon_power.txt`: one row per step with the primary's horizon
+  channels (L, m_f) = (0,0), (1,+1), (1,-1) (Sec. VII of the notes, Eqs. VII.4 and VII.8).
+  Columns: `Omega_z r_orb/a0 M_b`, then `Ndot_H` of the three channels (particles per M on
+  the step's midpoint state, the rates of the sinks; negative = superradiant; the dipolar
+  ones are 0 without `dipole_absorption`), then `P_H = (m_f - m_i) Omega_z Ndot_H` (the
+  power the orbit gives each channel, m_i = `[atom] m`, Omega_z < 0 on counter-rotating
+  orbits), then `P_H / (q^2 M_b / M1)` as plotted in Figs. 5-6. Here a0 = 1/(mu^2 M1),
+  r_orb = R (the separation) and M_b = mu sum N_lm inside `r_ex`. The file keeps no
+  running totals: a resume trims it to the snapshot, and a run written before it existed
+  gets NaN rows up to the snapshot. run_loader columns: `Omega_z r_orb_a0 M_b
+  Ndot_H_00 Ndot_H_1p1 Ndot_H_1m1 P_H_00 ... P_H_norm_1m1`; dashboard: *Horizon power
+  per channel* panel (Orbit & masses), with Ndot / normalised / log / r/a0 toggles,
 - `Lz_budget.txt`: one row per step with the cumulative angular momentum along +z
   (particle units, hbar = 1) that left the cloud inside `r_ex`, accumulated on each
   Crank-Nicolson step's midpoint state (columns `ionized torque absorbed pruned
@@ -588,7 +601,15 @@ the evolution populates later are not in it.
 **Restart.** A run folder can be resumed from its last complete snapshot. When
 `checkpoint.bin` matches it, the continued run is bitwise identical to an
 uninterrupted one at a fixed thread count; raising `num_steps` or `num_periods`
-in the folder's `config.toml` extends a finished run.
+in the folder's `config.toml` extends a finished run. Without a matching
+checkpoint the orbit is rebuilt from the diagnostic rows (12 digits, so close but
+not bitwise). With `diagnostics_every > 1` that rebuild sees one row per block of
+steps: the orbital phase is integrated over each block and the binary-power
+average is refilled from the rows and shifted to the stored `p_bin`, which is
+approximate for the first `power_average_orbits` orbits (in a strongly
+back-reacting test, q = 0.5, the separation then drifts by about 2e-4 of R).
+Resume a thinned run with a binary built after `diagnostics_every` was added: an
+older one ignores the key and mixes an early snapshot with a late orbit.
 
 ## Tests
 
@@ -670,7 +691,12 @@ diagnostics, checkpoint) and its *Free space…* button deletes `psi/` snapshots
 (and their `psi_dt/` copies): either thinning them to one in every k, or keeping a
 single chosen step. The latest snapshot is always kept, since a resumed run
 restarts from it with `checkpoint.bin`; a preview lists what goes before anything
-is deleted, and the deletion cannot be undone.
+is deleted, and the deletion cannot be undone. The same tool can thin the diagnostic
+files instead, keeping one row in every m steps: only strides that divide
+`save_every` are offered, so every snapshot keeps its row, and the new stride is
+written to the run's `config.toml` as `diagnostics_every`, so the dashboard,
+`run_loader` and a resumed run all read the thinned files correctly. It refuses a
+run whose `t.txt` changed in the last two minutes (stop the run first).
 Its fonts, d3, jsPDF and svg2pdf.js are bundled in `dashboard/assets` with their
 licences.
 

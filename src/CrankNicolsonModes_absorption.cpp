@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <new>
+#include <stdexcept>
 #include <vector>
 
 void CrankNicolsonModes::update_absorption_profile(
@@ -203,6 +205,43 @@ double CrankNicolsonModes::get_absorption_rate_2(
     if (dipole_absorption)
         rate += sink_particle_rate(dipole_sinks[2], psi) + sink_particle_rate(dipole_sinks[3], psi);
     return mu * rate;
+}
+
+double CrankNicolsonModes::horizon_channel_rate(int L, int m_f) const
+{
+    if (L == 0 && m_f == 0)
+        return horizon_rate[0];
+    if (L == 1 && (m_f == 1 || m_f == -1))
+        return horizon_rate[m_f > 0 ? 1 : 2];
+    throw std::invalid_argument("The horizon channels are (0, 0), (1, +1) and (1, -1)");
+}
+
+void CrankNicolsonModes::write_horizon_power_row(const std::vector<double> &norms)
+{
+    // Notes Sec. VII: a boson absorbed through channel (L, m_f) was raised by the companion's
+    // harmonic m = m_f - m_i, which takes m Omega_z from the orbit (Omega_z signed: negative on
+    // counter-rotating orbits). P_H > 0: the orbit loses energy to the horizon.
+    const double Omega_z = isolated_black_hole ? 0.0 : (counter ? -1.0 : 1.0) * Omega;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    // a0 = 1 / (mu alpha) = 1 / (mu^2 M1); r_orb is the separation of the two holes.
+    const double r_over_a0 = isolated_black_hole ? nan : R * mu * mu * M1;
+    double particles = 0.0;
+    for (const double n : norms)
+        particles += n;
+    const double M_b = mu * particles;
+    // Figs. 5-6: P_H / (q^2 M_b / M), q = M2 / M1, M = M1.
+    const double scale = q * q * M_b / M1;
+    const int m_f[3] = {0, 1, -1};
+    std::vector<double> row = {Omega_z, r_over_a0, M_b, horizon_rate[0], horizon_rate[1], horizon_rate[2]};
+    double P[3];
+    for (int c = 0; c < 3; ++c)
+    {
+        P[c] = static_cast<double>(m_f[c] - cloud_m) * Omega_z * horizon_rate[c] + 0.0; // no -0
+        row.push_back(P[c]);
+    }
+    for (int c = 0; c < 3; ++c)
+        row.push_back(scale > 0.0 ? P[c] / scale : nan);
+    write_quantity_line_modes(row, horizon_power_file);
 }
 
 double CrankNicolsonModes::absorbed_spin_rate(int body, const Eigen::VectorXcd &psi) const

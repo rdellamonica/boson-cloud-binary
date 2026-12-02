@@ -16,6 +16,7 @@ Load a simulation run folder into one object, for notebooks and publication plot
     run.cloud_mass, run.energy, run.mass_budget["absorbed_1"]         # derived, as on the dashboard
     run.Lz_budget["cloud"], run.Lz_budget["modes"][:, run.mode("2,2")]  # signed L_z, hbar per particle
     run.auger["N211"], run.auger["I_G"], run.levels[:, k], run.levels_index[k]  # self-gravity runs
+    run.r_orb_a0, run.P_H_norm_00, run.P_H_1p1, run.Ndot_H_1m1           # horizon_power.txt (absorption)
     run.snapshot.U(1, 1), run.snapshot.t                              # one snapshot
     for snap in run.snapshots: snap.t, snap.density()                 # each loaded snapshot, in order
     run.snapshot_at(400), run.snapshot_at(time=1e4)                   # one of them by step or time
@@ -29,8 +30,9 @@ have, so a run still being written loads consistently. Only NumPy is needed
 (and tomllib, Python 3.11+); the slice reuses the dashboard's reconstruction.
 
 Conventions (as in the solver and the dashboard): quantities are in units of the
-primary mass M1 = 1. Diagnostic row k is written by step k + 1, so snapshot s is
-at row s - 1 (snapshot 0 is the initial state, t = 0). norms.txt holds particle
+primary mass M1 = 1. Diagnostic row k is written by step (k + 1) d, with
+d = [simulation] diagnostics_every (1 unless set, or thinned from the dashboard),
+so snapshot s is at row s // d - 1 (snapshot 0 is the initial state, t = 0). norms.txt holds particle
 numbers N_LM = int |U_LM|^2 dr inside r_ex, scaled to M_c / mu; masses are mu N.
 """
 
@@ -61,6 +63,14 @@ COLUMN_FILES = {
     "absorbed_channels": ["absorbed_swave", "absorbed_dipole_m", "absorbed_dipole_p"],
     "auger_probe": ["c211_re", "c211_im", "c322_re", "c322_im", "c433_re", "c433_im", "psi00_re", "psi00_im",
                     "U33_ex_re", "U33_ex_im", "U53_ex_re", "U53_ex_im"],
+    "absorption_rates": ["abs_rate_1", "abs_rate_2"],
+    # Runs with absorption: the primary's horizon channels (L, m_f) = (0,0), (1,+1), (1,-1) on each
+    # step's midpoint. Ndot_H in particles per M (negative: superradiant), P_H = (m_f - m_i) Omega_z Ndot_H
+    # (> 0: the orbit loses energy), P_H_norm = P_H / (q^2 M_b / M1) as in Figs. 5-6 of the notes.
+    "horizon_power": ["Omega_z", "r_orb_a0", "M_b",
+                      "Ndot_H_00", "Ndot_H_1p1", "Ndot_H_1m1",
+                      "P_H_00", "P_H_1p1", "P_H_1m1",
+                      "P_H_norm_00", "P_H_norm_1p1", "P_H_norm_1m1"],
 }
 # Not diagnostics: grid, modes and the evolved-mode log are read separately.
 SPECIAL_FILES = {"r", "modes", "active_modes", "levels_index"}
@@ -186,6 +196,20 @@ class RunData:
         if isinstance(lm, str):
             lm = tuple(int(v) for v in lm.split(","))
         return self.modes.index(tuple(lm))
+
+    @property
+    def diagnostics_every(self):
+        """Steps per diagnostic row ([simulation] diagnostics_every, default 1)."""
+        return max(1, int(self.config.get("simulation", {}).get("diagnostics_every", 1)))
+
+    @property
+    def steps(self):
+        """Solver step that wrote each diagnostic row."""
+        return (np.arange(self.n_rows) + 1) * self.diagnostics_every
+
+    def row(self, step):
+        """Diagnostic row written by snapshot step `step` (-1 for step 0)."""
+        return int(step) // self.diagnostics_every - 1
 
     @property
     def mu(self):
@@ -400,7 +424,8 @@ def load_run(folder, step=None, time=None, snapshot=True, quantities=None):
     psi_dir = os.path.join(folder, "psi")
     steps = sorted(int(m.group(1)) for n in (os.listdir(psi_dir) if os.path.isdir(psi_dir) else [])
                    if (m := _SNAPSHOT_RE.match(n)))
-    row_t = lambda s: 0.0 if s == 0 else float(t[s - 1]) if 0 < s <= n_rows else float("nan")
+    d = max(1, int(config.get("simulation", {}).get("diagnostics_every", 1)))
+    row_t = lambda s: 0.0 if s == 0 else float(t[s // d - 1]) if 0 <= s // d - 1 < n_rows else float("nan")
     times = np.array([row_t(s) for s in steps])
 
     run = RunData(folder=folder, name=os.path.basename(folder), config=config, config_text=config_text,
@@ -477,7 +502,7 @@ def _load_snapshot(run, folder, steps, times, s, required=True):
         return None
     dt_path = os.path.join(folder, "psi_dt", f"snapshot_{s:06d}.txt")
     psi_dt = _read_psi(dt_path, n_modes, Nr) if os.path.exists(dt_path) else None
-    row = s - 1
+    row = run.row(s)
     pick = lambda name, default: (float(run.data[name][row]) if name in run.data and 0 <= row < run.n_rows
                                   else default)
     cfg = run.config.get("binary", {})

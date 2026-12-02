@@ -38,6 +38,7 @@ struct Config
     bool dt_from_period = false;        ///< True when dt was not given and follows from the initial period.
     double num_periods;                 ///< Run length in initial orbital periods (may be fractional), used if num_steps = 0.
     int save_every;                     ///< Snapshot interval in steps (default 50).
+    int diagnostics_every = 1;          ///< One diagnostic row every this many steps (default 1; divides save_every).
     double ramp_periods;                ///< Startup ramp length in initial periods (default 0).
     bool ramp_secondary_potential = true; ///< Ramp the companion's potential with Omega.
     /// With ramp_secondary_potential: weight the companion's potential by s^2, where
@@ -168,6 +169,12 @@ inline Config load_config(const std::string &filename)
     c.num_periods = tbl["simulation"]["num_periods"].value_or(0.0);
     c.num_steps = tbl["simulation"]["num_steps"].value_or(0);
     c.save_every = tbl["simulation"]["save_every"].value_or(50);
+    c.diagnostics_every = tbl["simulation"]["diagnostics_every"].value_or(1);
+    if (c.diagnostics_every < 1)
+        throw std::invalid_argument("simulation.diagnostics_every must be at least 1");
+    if (c.save_every % c.diagnostics_every != 0)
+        throw std::invalid_argument("simulation.save_every must be a multiple of simulation.diagnostics_every, "
+                                    "so that every snapshot has its diagnostic row");
     c.l_max = tbl["simulation"]["l_max"].value_or(5);
     c.r_ex = tbl["simulation"]["r_ex"].value_or(1000.0);
     c.ramp_periods = tbl["simulation"]["ramp_periods"].value_or(0.0);

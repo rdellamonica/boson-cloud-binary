@@ -119,6 +119,8 @@ int main(int argc, char **argv)
     if (cfg.dipole_absorption)
         std::cout << "Dipolar horizon absorption: on (initial spins " << cfg.spin_1 << ", " << cfg.spin_2 << ")\n";
     solver.ramp_secondary_potential = cfg.ramp_secondary_potential;
+    solver.diagnostics_every = cfg.diagnostics_every;
+    solver.cloud_m = cfg.m;
     solver.ramp_secondary_squared = cfg.ramp_secondary_squared;
     solver.orbit_delay_periods = cfg.orbit_delay_periods;
     solver.orbit_ramp_periods = cfg.orbit_ramp_periods;

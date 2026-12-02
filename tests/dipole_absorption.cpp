@@ -391,6 +391,72 @@ void budgets_on_fixed_orbit(double chi1, bool counter, bool expect_superradiance
                 "Superradiant channel of the spinning hole is not signed");
 }
 
+/// horizon_power.txt: the primary's channel rates on each step's midpoint (independently
+/// rebuilt from the sink amplitudes and the mass budget), P_H = (m_f - m_i) Omega_z Ndot and its
+/// Fig. 5 normalisation, one row per diagnostics_every steps.
+void horizon_power_rows(bool counter, int every)
+{
+    test::ScratchDir dir("horizon_power");
+    Setup s;
+    s.q = 1.0;
+    s.chi1 = 0.95; // superradiant (1, +1): Ndot < 0 there
+    s.counter = counter;
+    auto cn = make(s);
+    cn->cloud_m = 1;
+    cn->diagnostics_every = every;
+    run_past_ramp(*cn, 48);
+    std::vector<std::vector<double>> expected;
+    for (int step = 1; step <= 48; ++step) {
+        // dt of this step (on a fixed orbit the solver moves dt to steps_per_period after the ramp).
+        const double absorbed0 = cn->absorbed_mass(1), dt = cn->dt;
+        cn->step(step);
+        const Eigen::VectorXcd midpoint = cn->step_midpoint();
+        const double rate_p = cn->dipole_strength(1, 1) * std::norm(cn->dipole_amplitude(1, 1, midpoint));
+        const double rate_m = cn->dipole_strength(1, -1) * std::norm(cn->dipole_amplitude(1, -1, midpoint));
+        const double total = (cn->absorbed_mass(1) - absorbed0) / (cn->mu * dt);
+        require(std::abs(cn->horizon_channel_rate(1, 1) - rate_p) <= 1e-12 * std::abs(rate_p) &&
+                std::abs(cn->horizon_channel_rate(1, -1) - rate_m) <= 1e-12 * std::abs(rate_m),
+                "Dipolar channel rates differ from the sink amplitudes");
+        require(std::abs(cn->horizon_channel_rate(0, 0) + rate_p + rate_m - total) <= 1e-9 * std::abs(total),
+                "Channel rates do not add up to the primary's mass budget: " + std::to_string(cn->horizon_channel_rate(0, 0) + rate_p + rate_m) + " vs " + std::to_string(total));
+        if (step % every == 0)
+            expected.push_back({cn->horizon_channel_rate(0, 0), rate_p, rate_m, (counter ? -1.0 : 1.0) * cn->Omega, cn->R * cn->M1, cn->q, cn->M1});
+    }
+    const double mu = cn->mu;
+    cn.reset();
+    const auto rows = test::read_rows(test::simulation_folder(dir.path()) / "horizon_power.txt");
+    require(rows.size() == expected.size(), "horizon_power.txt has " + std::to_string(rows.size()) + " rows, expected " +
+                                                std::to_string(expected.size()));
+    const int m_f[3] = {0, 1, -1};
+    for (std::size_t k = 0; k < rows.size(); ++k) {
+        const auto &row = rows[k];
+        require(row.size() == 12, "horizon_power.txt does not have 12 columns");
+        const double Omega_z = expected[k][3];
+        test::close(row[0], Omega_z, 1e-11, "Omega_z column");
+        test::close(row[1], expected[k][4] * mu * mu, 1e-11, "r_orb / a0 column");
+        require(row[2] > 0.0 && row[2] < s.M_c * 1.001, "M_b column out of range");
+        const double scale = expected[k][5] * expected[k][5] * row[2] / expected[k][6]; // q^2 M_b / M1
+        for (int c = 0; c < 3; ++c) {
+            require(std::abs(row[3 + c] - expected[k][c]) <= 1e-10 * std::abs(expected[k][c]) + 1e-300,
+                    "Ndot column differs from the step's channel rate");
+            test::close(row[6 + c], (m_f[c] - 1) * Omega_z * row[3 + c], 1e-10, "P_H column");
+            require(std::abs(row[9 + c] * scale - row[6 + c]) <= 1e-10 * std::abs(row[6 + c]) + 1e-300,
+                    "Normalised P_H column");
+        }
+    }
+    const auto &last = rows.back();
+    require(last[3] > 0.0 && last[4] < 0.0 && last[5] > 0.0, "Channel signs: (1,+1) of a chi = 0.95 hole should be superradiant");
+    // (0,0) of an m_i = 1 cloud is the m = -1 harmonic: P_H = -Omega_z Ndot (energy back to a prograde orbit).
+    require(counter ? last[6] > 0.0 : last[6] < 0.0, "P_H of (0, 0) has the wrong sign");
+    require(last[7] == 0.0, "(1, +1) of an m_i = 1 cloud is the m = 0 harmonic and carries no power");
+    std::cout << "  " << (counter ? "retrograde" : "prograde") << ", every " << every << ": Ndot = " << last[3] << ", "
+              << last[4] << ", " << last[5] << "; P_H / (q^2 M_b / M) = " << last[9] << ", " << last[10] << ", "
+              << last[11] << "\n";
+}
+
+void horizon_power_prograde() { horizon_power_rows(false, 1); }
+void horizon_power_retrograde_thinned() { horizon_power_rows(true, 4); }
+
 void budgets_schwarzschild() { budgets_on_fixed_orbit(0.0, false, false); }
 void budgets_retrograde() { budgets_on_fixed_orbit(0.0, true, false); }
 void budgets_superradiant() { budgets_on_fixed_orbit(0.95, false, true); }
@@ -557,5 +623,7 @@ int main()
                          std::pair{"isolated hole, evolving mass and spin", &isolated_hole_with_evolving_mass_and_spin},
                          std::pair{"superradiant rate independent of dt", &superradiant_rate_independent_of_dt},
                          std::pair{"s-wave kernel in the hole's rest frame", &swave_kernel_boost},
-                         std::pair{"configuration toggle", &config_toggle});
+                         std::pair{"configuration toggle", &config_toggle},
+                         std::pair{"horizon_power.txt, prograde", &horizon_power_prograde},
+                         std::pair{"horizon_power.txt, retrograde, diagnostics every 4", &horizon_power_retrograde_thinned});
 }

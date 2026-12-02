@@ -86,29 +86,29 @@ public:
 
     /// @name Grid, modes and physical parameters
     /// @{
-    int Nr;          ///< Number of radial nodes.
-    int save_every;  ///< Snapshot interval in steps.
-    int l_max;       ///< Largest retained multipole.
-    int n_modes;     ///< Number of retained (l, m) modes.
-    double epsilon;  ///< Radial offset of the first node.
-    double mu;       ///< Boson mass.
-    double q;        ///< Current mass ratio M2/M1.
-    double R;        ///< Current binary separation.
-    double theta;    ///< Orbital angle of the primary (sign follows the rotation sense).
-    double phase;    ///< Accumulated orbital phase, always increasing.
-    double Omega;    ///< Current orbital frequency (ramped at startup).
-    double Omega_0;  ///< Keplerian frequency at the initial separation.
-    double P;        ///< Current orbital period.
-    double R1;       ///< Distance of the primary from the centre of mass.
-    double R2;       ///< Distance of the companion from the centre of mass.
-    double M1;       ///< Primary mass (grows by accretion).
-    double M2;       ///< Companion mass (grows by accretion).
-    double a;        ///< Primary spin (informational).
-    double L;        ///< Outer radius.
-    double dr;       ///< Radial spacing (the smallest one on a stretched grid).
-    double dt;       ///< Current timestep.
-    bool counter;    ///< Counter-rotating orbit.
-    double M_c;      ///< Cloud mass.
+    int Nr;         ///< Number of radial nodes.
+    int save_every; ///< Snapshot interval in steps.
+    int l_max;      ///< Largest retained multipole.
+    int n_modes;    ///< Number of retained (l, m) modes.
+    double epsilon; ///< Radial offset of the first node.
+    double mu;      ///< Boson mass.
+    double q;       ///< Current mass ratio M2/M1.
+    double R;       ///< Current binary separation.
+    double theta;   ///< Orbital angle of the primary (sign follows the rotation sense).
+    double phase;   ///< Accumulated orbital phase, always increasing.
+    double Omega;   ///< Current orbital frequency (ramped at startup).
+    double Omega_0; ///< Keplerian frequency at the initial separation.
+    double P;       ///< Current orbital period.
+    double R1;      ///< Distance of the primary from the centre of mass.
+    double R2;      ///< Distance of the companion from the centre of mass.
+    double M1;      ///< Primary mass (grows by accretion).
+    double M2;      ///< Companion mass (grows by accretion).
+    double a;       ///< Primary spin (informational).
+    double L;       ///< Outer radius.
+    double dr;      ///< Radial spacing (the smallest one on a stretched grid).
+    double dt;      ///< Current timestep.
+    bool counter;   ///< Counter-rotating orbit.
+    double M_c;     ///< Cloud mass.
     /// @}
 
     /**
@@ -172,11 +172,11 @@ public:
 
     /// Use the radial block preconditioner (default) instead of a full ILUT.
     bool use_block_preconditioner = true;
-    double last_solver_residual = 0.0;  ///< Relative residual of the last CN solve.
-    int last_solver_iterations = 0;     ///< BiCGSTAB iterations of the last CN solve.
+    double last_solver_residual = 0.0; ///< Relative residual of the last CN solve.
+    int last_solver_iterations = 0;    ///< BiCGSTAB iterations of the last CN solve.
 
-    Eigen::VectorXd t;    ///< Time of each sample.
-    Eigen::VectorXd r;    ///< Radial nodes.
+    Eigen::VectorXd t; ///< Time of each sample.
+    Eigen::VectorXd r; ///< Radial nodes.
     /// Quadrature weight of each node: dr on a uniform grid, (r_{i+1} - r_{i-1}) / 2 otherwise.
     Eigen::VectorXd node_weight;
 
@@ -257,11 +257,16 @@ public:
     /// Cumulative angular-momentum budget terms (see LzBudget).
     double Lz_budget_term(const std::string &name) const
     {
-        if (name == "ionized") return Lz_budget.ionized;
-        if (name == "torque") return Lz_budget.torque;
-        if (name == "absorbed") return Lz_budget.absorbed;
-        if (name == "pruned") return Lz_budget.pruned;
-        if (name == "damped") return Lz_budget.damped;
+        if (name == "ionized")
+            return Lz_budget.ionized;
+        if (name == "torque")
+            return Lz_budget.torque;
+        if (name == "absorbed")
+            return Lz_budget.absorbed;
+        if (name == "pruned")
+            return Lz_budget.pruned;
+        if (name == "damped")
+            return Lz_budget.damped;
         throw std::invalid_argument("unknown Lz budget term " + name);
     }
     /// sum_j m_j N_j inside r_ex of the current state, the cloud's L_z (particle units).
@@ -319,18 +324,18 @@ public:
     struct SelfGravityOptions
     {
         bool enabled = false;
-        int l_max = -1;              ///< Highest multipole L of Phi; < 0 gives 2 l_max of the modes.
-        bool recoil = true;          ///< Free-fall frame of the hole (the uniform part of the cloud's field removed).
-        double recoil_taper = 0.0;   ///< > 0: the recoil field falls smoothly to 0 between this radius and twice it.
+        int l_max = -1;            ///< Highest multipole L of Phi; < 0 gives 2 l_max of the modes.
+        bool recoil = true;        ///< Free-fall frame of the hole (the uniform part of the cloud's field removed).
+        double recoil_taper = 0.0; ///< > 0: the recoil field falls smoothly to 0 between this radius and twice it.
         /// With recoil and absorption: the hole also takes up the momentum of what the s-wave sink
         /// absorbs, so the free-fall frame conserves the total momentum of hole and cloud.
         bool accretion_recoil = true;
-        double ramp_time = 0.0;      ///< Smoothstep switch-on time of the self-potential (0: on at once).
-        bool iterated = false;       ///< false: extrapolated potential (3W^n - W^n-1)/2; true: (W^n + W^n+1)/2 iterated.
-        double tolerance = 1e-10;    ///< Iterated scheme: stop when |psi^(k+1) - psi^(k)| / |psi| is below this.
-        int max_iterations = 20;     ///< Iterated scheme: largest number of solves per step.
+        double ramp_time = 0.0;         ///< Smoothstep switch-on time of the self-potential (0: on at once).
+        bool iterated = false;          ///< false: extrapolated potential (3W^n - W^n-1)/2; true: (W^n + W^n+1)/2 iterated.
+        double tolerance = 1e-10;       ///< Iterated scheme: stop when |psi^(k+1) - psi^(k)| / |psi| is below this.
+        int max_iterations = 20;        ///< Iterated scheme: largest number of solves per step.
         bool measured_reference = true; ///< With energy_reference: E_ref = <psi|H|psi>/N of the initial state.
-        int levels_n_max = 5;        ///< Highest principal number of the levels written to levels.txt.
+        int levels_n_max = 5;           ///< Highest principal number of the levels written to levels.txt.
     };
     /// Switch self-gravity on (call before initialize(), after configure_isolated_black_hole()).
     void enable_self_gravity(const SelfGravityOptions &options);
@@ -356,8 +361,8 @@ public:
     int self_gravity_last_iterations() const { return sg_last_iterations; }
     /// @}
 
-    bool mask = false;    ///< A damping mask is applied after every step.
-    bool cap = false;     ///< A complex absorbing potential is part of H.
+    bool mask = false; ///< A damping mask is applied after every step.
+    bool cap = false;  ///< A complex absorbing potential is part of H.
 
     /**
      * @brief Set the initial state from all modes, scaling it to the cloud mass.
@@ -444,8 +449,8 @@ public:
 
     /// @name Operators
     /// @{
-    SparseComplex H0;   ///< Free radial Hamiltonian, including the centrifugal term.
-    SparseComplex CAP;  ///< Diagonal complex absorbing potential.
+    SparseComplex H0;  ///< Free radial Hamiltonian, including the centrifugal term.
+    SparseComplex CAP; ///< Diagonal complex absorbing potential.
     /**
      * The evolution applies H without storing it (hamiltonian_times()); the
      * sparse matrices below are assembled on demand, for tests and analysis.
@@ -518,6 +523,16 @@ public:
     void enable_cap_per_mode(double reflection, int tune_steps, double k_min);
     /// Write cap_modes.txt (each mode's energy estimate and strength, every step) with a per-mode CAP.
     bool cap_save_modes = false;
+    /// Write one diagnostic row every this many steps (1: every step). save_every must be a multiple of it.
+    int diagnostics_every = 1;
+    /**
+     * Azimuthal number m_i of the initial cloud state ([atom] m), for horizon_power.txt: the
+     * companion's harmonic feeding horizon channel (L, m_f) is m = m_f - m_i.
+     */
+    int cloud_m = 1;
+    /// Particle rate through the primary's horizon channels on the last step's midpoint state
+    /// (signed; negative is superradiant): (0, 0), (1, +1), (1, -1).
+    double horizon_channel_rate(int L, int m_f) const;
     /// True when enable_cap_per_mode() is in effect.
     bool cap_is_per_mode() const { return cap_per_mode; }
     /// Current CAP strength of mode @p j (the uniform W without per-mode tuning).
@@ -550,7 +565,7 @@ private:
     double ramp_factor = 0.0;           ///< Smoothstep startup ramp in [0, 1].
     double potential_ramp_factor = 0.0; ///< Weight of V2: @c ramp_factor or 1.
 
-    double r_ex;    ///< Extraction radius.
+    double r_ex;     ///< Extraction radius.
     int idx_ex = -1; ///< Radial index of the extraction radius (set by run()).
 
     std::string output_folder;
@@ -625,7 +640,7 @@ private:
 
     /// @name Adaptive mode pruning
     /// @{
-    std::vector<char> active_modes;       ///< 1 for evolved modes, 0 for modes held at zero.
+    std::vector<char> active_modes; ///< 1 for evolved modes, 0 for modes held at zero.
     double pruned_mass_total = 0.0;
     /// Cumulative mass taken up by each sink, written to mass_budget.txt.
     double absorbed_mass_1 = 0.0, absorbed_mass_2 = 0.0;
@@ -687,7 +702,7 @@ private:
     /// Rebuild the sparse operators of the current active set at time @c t_i.
     void apply_active_set();
     /// @}
-    std::vector<double> radial_f1, radial_f2;    ///< Cached F1, F2 indexed l*Nr+i.
+    std::vector<double> radial_f1, radial_f2; ///< Cached F1, F2 indexed l*Nr+i.
 
     /// @f$e^{i m \theta}@f$ for the current orbital angle.
     dcomplex orbital_phase(int m_star) const;
@@ -734,15 +749,15 @@ private:
      * so they drop out exactly.
      */
     /// @{
-    bool operator_ready = false;           ///< Set by build_active_operator().
-    std::vector<int> active_list;          ///< Indices of the active modes.
-    std::vector<int> mode_position;        ///< Position of each mode in active_list, or -1.
+    bool operator_ready = false;             ///< Set by build_active_operator().
+    std::vector<int> active_list;            ///< Indices of the active modes.
+    std::vector<int> mode_position;          ///< Position of each mode in active_list, or -1.
     std::vector<std::size_t> row_pair_start; ///< mode_pairs of row mode j: [start[j], start[j + 1]).
-    std::vector<int> self_pair;            ///< The pair (j, j) of each mode, or -1.
-    std::vector<double> h0_diagonal;       ///< Diagonal of H0, indexed j * Nr + i.
-    double h0_offdiagonal = 0.0;           ///< Off-diagonal of H0, -1 / (2 mu dr^2).
-    std::vector<double> h0_lower, h0_upper; ///< Off-diagonals of H0 at each node (any grid).
-    Eigen::VectorXcd cap_diagonal;         ///< Diagonal of CAP, when @c cap.
+    std::vector<int> self_pair;              ///< The pair (j, j) of each mode, or -1.
+    std::vector<double> h0_diagonal;         ///< Diagonal of H0, indexed j * Nr + i.
+    double h0_offdiagonal = 0.0;             ///< Off-diagonal of H0, -1 / (2 mu dr^2).
+    std::vector<double> h0_lower, h0_upper;  ///< Off-diagonals of H0 at each node (any grid).
+    Eigen::VectorXcd cap_diagonal;           ///< Diagonal of CAP, when @c cap.
     /// Select the active couplings and build the operator's index tables.
     void build_active_operator();
     /**
@@ -763,7 +778,8 @@ private:
     /// @{
     bool absorption;
     /// Legendre moments of one body's spherical kernel about the origin.
-    struct AbsorptionProfile {
+    struct AbsorptionProfile
+    {
         double radius = -1.0, width = -1.0;
         /// @f$2\pi\int K(s)\,P_\ell(\cos\gamma)\,d\cos\gamma@f$, indexed l*Nr+i.
         std::vector<double> multipoles;
@@ -783,7 +799,8 @@ private:
      * @f$dr\,v^\dagger U = \int K(|x - x_{BH}|)\,\psi\,d^3x@f$ and @f$g = A_h\,dr@f$.
      * It only sees the @f$\ell = 0@f$ component of @f$\psi@f$ about the black hole.
      */
-    struct SwaveSink {
+    struct SwaveSink
+    {
         Eigen::VectorXcd v;
         /// Left vector: @f$\Gamma = g\,v\,w^\dagger@f$ with w = W v on a non-uniform
         /// grid (strength A_h), so that Gamma is self-adjoint in the weighted product;
@@ -810,7 +827,8 @@ private:
      * @f$|r - R_a| < \epsilon@f$ only. At azimuth @f$\varphi_a@f$ the weights
      * are @f$e^{-i(M-m)\varphi_a}@f$ times these.
      */
-    struct DipoleProfile {
+    struct DipoleProfile
+    {
         double radius = -1.0, width = -1.0, boost = 0.0;
         int first = 0, count = 0;
         /// m = -1 and m = +1, indexed j * count + (i - first).
@@ -818,7 +836,8 @@ private:
     };
     DipoleProfile dipole_profile1, dipole_profile2;
     /// Rest-frame (boosted) s-wave kernel of a moving hole: reference[j * count + (i - first)].
-    struct BoostedSwaveProfile {
+    struct BoostedSwaveProfile
+    {
         double radius = -1.0, width = -1.0, boost = 0.0;
         int first = 0, count = 0;
         std::vector<dcomplex> reference;
@@ -846,6 +865,7 @@ private:
     double absorbed_spin_rate(int body, const Eigen::VectorXcd &state) const;
     double absorbed_J_1 = 0.0, absorbed_J_2 = 0.0;
     bool checkpoint_has_spins = false;
+    std::ofstream absorption_rates_file;
     /// spins.txt: chi_1, chi_2 and the cumulative absorbed spins per step (dipolar runs only).
     std::ofstream spins_file;
     bool sink_active = false;
@@ -972,18 +992,29 @@ private:
     /// Lz_budget.txt (absent in runs written before it existed).
     std::ofstream Lz_budget_file;
 
+    /**
+     * horizon_power.txt (runs with absorption): per channel (L, m_f) of the primary's horizon,
+     * the particle rate Ndot_H on the step's midpoint state and the orbital power
+     * P_H = m Omega_z Ndot_H with m = m_f - m_i (Sec. VII of the notes, Eq. VII.8). One row per
+     * diagnostic step: Omega_z, R / a0, M_b, Ndot (0,0) (1,+1) (1,-1), P (same order),
+     * P / (q^2 M_b / M1) (same order). It holds no running state, so a resume only trims it.
+     */
+    std::ofstream horizon_power_file;
+    double horizon_rate[3] = {0.0, 0.0, 0.0}; ///< (0,0), (1,+1), (1,-1), particles per unit time.
+    void write_horizon_power_row(const std::vector<double> &norms);
+
     /// @name Per-mode CAP (enable_cap_per_mode())
     /// @{
     bool cap_per_mode = false;
-    double cap_W_uniform = 0.0;            ///< W of build_cap().
-    int cap_start = 0;                     ///< First node of the layer.
-    Eigen::VectorXd cap_shape;             ///< Profile s(r) of build_cap(), 0 before cap_start.
+    double cap_W_uniform = 0.0; ///< W of build_cap().
+    int cap_start = 0;          ///< First node of the layer.
+    Eigen::VectorXd cap_shape;  ///< Profile s(r) of build_cap(), 0 before cap_start.
     double cap_reflection = 1e-10, cap_k_min = 0.0;
     int cap_tune_steps = 20;
-    Eigen::VectorXd cap_energy;            ///< Running energy estimate of each mode.
-    std::vector<char> cap_has_energy;      ///< Whether cap_energy[j] holds an estimate.
-    std::vector<char> cap_warned;          ///< Mode already reported as too long-wave for the layer.
-    Eigen::VectorXd cap_W_mode;            ///< Strength of each mode in the current step.
+    Eigen::VectorXd cap_energy;       ///< Running energy estimate of each mode.
+    std::vector<char> cap_has_energy; ///< Whether cap_energy[j] holds an estimate.
+    std::vector<char> cap_warned;     ///< Mode already reported as too long-wave for the layer.
+    Eigen::VectorXd cap_W_mode;       ///< Strength of each mode in the current step.
     bool checkpoint_has_cap_energy = false;
     /// cap_modes.txt: energy estimates then strengths of every mode, per step (per-mode CAP only).
     std::ofstream cap_modes_file;
@@ -997,30 +1028,40 @@ private:
     /// @name Self-gravity internals (CrankNicolsonModes_selfgravity.cpp)
     /// @{
     SelfGravityOptions sg;
-    int sg_L = 0;                                     ///< Highest multipole in use.
-    std::vector<std::pair<int, int>> sg_multipoles;   ///< (L, M >= 0), L - M even.
-    std::vector<int> sg_index;                        ///< Position of (L, M) in sg_multipoles, at L * (sg_L + 1) + M, or -1.
-    struct SgDensityTerm { int j, k; double gaunt; }; ///< gaunt * conj(U_j) U_k in n_LM.
+    int sg_L = 0;                                   ///< Highest multipole in use.
+    std::vector<std::pair<int, int>> sg_multipoles; ///< (L, M >= 0), L - M even.
+    std::vector<int> sg_index;                      ///< Position of (L, M) in sg_multipoles, at L * (sg_L + 1) + M, or -1.
+    struct SgDensityTerm
+    {
+        int j, k;
+        double gaunt;
+    };                                                        ///< gaunt * conj(U_j) U_k in n_LM.
     std::vector<std::vector<SgDensityTerm>> sg_density_terms; ///< Per multipole.
-    struct SgPairTerm { int multipole; double gaunt; bool conjugate; double sign; };
-    std::vector<std::vector<SgPairTerm>> sg_pair_terms; ///< Per entry of mode_pairs (the active pairs).
+    struct SgPairTerm
+    {
+        int multipole;
+        double gaunt;
+        bool conjugate;
+        double sign;
+    };
+    std::vector<std::vector<SgPairTerm>> sg_pair_terms;     ///< Per entry of mode_pairs (the active pairs).
     std::vector<std::vector<SgPairTerm>> sg_all_pair_terms; ///< Per entry of all_mode_pairs.
-    std::vector<int> all_pair_index;                  ///< Position of (j, k) in all_mode_pairs, at j * n_modes + k, or -1.
+    std::vector<int> all_pair_index;                        ///< Position of (j, k) in all_mode_pairs, at j * n_modes + k, or -1.
     bool sg_tables_ready = false;
     /// sg_pair_terms for the current mode_pairs.
     void sg_map_pairs();
     /// After the active set changed: the self-gravity profiles on the new pairs (pruning).
     void sg_apply_active_set();
-    std::vector<double> sg_inner_ratio, sg_outer_ratio; ///< (r_i-1/r_i)^(L+1) and (r_i/r_i+1)^L, indexed L*Nr+i.
-    std::vector<Eigen::VectorXcd> sg_phi;             ///< Phi_LM of the last density (recoil included).
-    std::vector<dcomplex> sg_profile;                 ///< Self-gravity coupling in H now, indexed p*(Nr-2)+i-1.
+    std::vector<double> sg_inner_ratio, sg_outer_ratio;    ///< (r_i-1/r_i)^(L+1) and (r_i/r_i+1)^L, indexed L*Nr+i.
+    std::vector<Eigen::VectorXcd> sg_phi;                  ///< Phi_LM of the last density (recoil included).
+    std::vector<dcomplex> sg_profile;                      ///< Self-gravity coupling in H now, indexed p*(Nr-2)+i-1.
     std::vector<dcomplex> sg_profile_now, sg_profile_prev; ///< W[psi^n] and W[psi^n-1], ramp included.
-    Eigen::VectorXcd sg_psi_prev;                     ///< psi^n-1 (state at the start of the last step).
+    Eigen::VectorXcd sg_psi_prev;                          ///< psi^n-1 (state at the start of the last step).
     double sg_t_prev = 0.0;
     bool sg_have_prev = false;
     double sg_energy = 0.0;
-    dcomplex sg_dipole = 0.0;                         ///< D_1 = sum_i w_i n_11 / r_i^2 (accretion part included).
-    dcomplex sg_accretion = 0.0;                      ///< Accretion push on the hole, as the same D_1 equivalent.
+    dcomplex sg_dipole = 0.0;    ///< D_1 = sum_i w_i n_11 / r_i^2 (accretion part included).
+    dcomplex sg_accretion = 0.0; ///< Accretion push on the hole, as the same D_1 equivalent.
     /// The hole's acceleration from the momentum the s-wave sink absorbs from @p state, written as the
     /// D_1 that gives it through self_gravity_hole_acceleration(); 0 without recoil or absorption.
     dcomplex sg_accretion_dipole(const Eigen::VectorXcd &state) const;
@@ -1033,10 +1074,18 @@ private:
     double sg_last_acc[2] = {0.0, 0.0}, sg_last_acc_accretion[2] = {0.0, 0.0}, sg_last_acc_time = 0.0;
     bool sg_have_last_acc = false;
     double absorbed_swave_1 = 0.0, absorbed_dipole_1[2] = {0.0, 0.0};
-    struct Level { int n, l; double energy; Eigen::VectorXd f; };
+    struct Level
+    {
+        int n, l;
+        double energy;
+        Eigen::VectorXd f;
+    };
     std::vector<Level> sg_levels;
-    struct LevelColumn { int level, mode; };
-    std::vector<LevelColumn> sg_level_columns;        ///< Columns of levels.txt.
+    struct LevelColumn
+    {
+        int level, mode;
+    };
+    std::vector<LevelColumn> sg_level_columns; ///< Columns of levels.txt.
     void build_self_gravity_tables();
     void build_levels();
     double sg_ramp(double time) const;
@@ -1056,9 +1105,8 @@ private:
     void write_self_gravity_rows(const Eigen::VectorXcd &midpoint);
     void write_levels_index() const;
     /// Truncate the self-gravity files to @p start rows on resume and reopen them.
-    void resume_self_gravity_files(int start);
+    void resume_self_gravity_files(int rows);
     /// @}
-
 
     /// @f$\mathrm{Re}\langle\dot\psi|V|\psi\rangle@f$ inside the extraction radius.
     double get_dVexpectation_dt(const Eigen::VectorXcd &psi, const Eigen::VectorXcd &dpsi_dt);
@@ -1078,6 +1126,8 @@ private:
     /// Append one value as a line of @p quantity_file.
     void write_quantity_line(const double &quantity, std::ofstream &quantity_file);
     /// Append one value per mode as a space-separated line of @p quantity_file.
+    /// False on steps that write no diagnostic row (diagnostics_every > 1); the writers then do nothing.
+    bool write_diagnostics_row = true;
     void write_quantity_line_modes(const std::vector<double> &quantity, std::ofstream &quantity_file);
 };
 

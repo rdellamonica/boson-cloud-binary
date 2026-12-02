@@ -250,6 +250,14 @@ void CrankNicolsonModes::set_initial_state_full(Eigen::VectorXcd psi_0)
 
 void CrankNicolsonModes::step(int step_id)
 {
+    // Diagnostic rows only every diagnostics_every steps; the state and every running total
+    // (budgets, averages) still advance on every step.
+    write_diagnostics_row = step_id % diagnostics_every == 0;
+    struct RowGuard
+    {
+        bool &flag;
+        ~RowGuard() { flag = true; }
+    } row_guard{write_diagnostics_row};
     // Refresh the evolved modes before the step (keyed on step_id, so that a
     // resumed run checks at the same steps).
     if (pruning_enabled() && (step_id - 1) % prune_check_every == 0 &&
@@ -293,7 +301,8 @@ void CrankNicolsonModes::step(int step_id)
     if (sink_active)
         sink_rhs = (0.25 * dt) * gather_active(apply_sink(psi)); // B_full = B - (dt/4) * Gamma
     step_rotation = std::exp(I * (reference_energy * dt));
-    const auto crank_nicolson = [&]() {
+    const auto crank_nicolson = [&]()
+    {
         Eigen::VectorXcd rhs;
         apply_hamiltonian(state, rhs, true);
         rhs = state - (I * (0.5 * dt)) * (rhs - reference_energy * state);
@@ -355,6 +364,10 @@ void CrankNicolsonModes::step(int step_id)
     if (sink_active)
     {
         const Eigen::VectorXcd midpoint = step_midpoint();
+        // Per channel of the primary, as in its mass budget below (dipole_sinks[0] is m = -1).
+        horizon_rate[0] = sink_particle_rate(sink1, midpoint);
+        horizon_rate[1] = dipole_absorption ? sink_particle_rate(dipole_sinks[1], midpoint) : 0.0;
+        horizon_rate[2] = dipole_absorption ? sink_particle_rate(dipole_sinks[0], midpoint) : 0.0;
         absorbed_mass_1 += get_absorption_rate_1(midpoint) * dt;
         absorbed_mass_2 += get_absorption_rate_2(midpoint) * dt;
         if (sg.enabled)
@@ -380,7 +393,10 @@ void CrankNicolsonModes::step(int step_id)
         }
     }
     else
+    {
         Lz_abs_rate = 0.0;
+        horizon_rate[0] = horizon_rate[1] = horizon_rate[2] = 0.0;
+    }
 
     if (mask)
     {
@@ -407,7 +423,7 @@ void CrankNicolsonModes::step(int step_id)
     if (sink_active)
         dpsi_dt -= 0.5 * apply_sink(psi);
 
-    if (evolve_orbit && t_i > orbit_start_time())
+    if (t_i > orbit_start_time())
     {
         // The crossing step may contain both frozen and evolving time. Do not
         // apply orbital feedback to the part before the fixed activation time.
@@ -457,6 +473,8 @@ void CrankNicolsonModes::step(int step_id)
         write_quantity_line_modes({Lz_budget.ionized, Lz_budget.torque, Lz_budget.absorbed, Lz_budget.pruned,
                                    Lz_budget.damped},
                                   Lz_budget_file);
+    if (horizon_power_file.is_open())
+        write_horizon_power_row(norms);
     if (sg.enabled && self_gravity_file.is_open())
         write_self_gravity_rows(psi);
     if (cap_modes_file.is_open())
@@ -493,6 +511,8 @@ void CrankNicolsonModes::run(int n_steps, double r_ex_)
 
     open_diagnostics(std::ios::out);
     mass_budget_file.open(output_folder + "/mass_budget.txt", std::ios::out);
+    absorption_rates_file.open(output_folder + "/absorption_rates.txt", std::ios::out);
+
     Lz_abs_file.open(output_folder + "/Lz_absorbed_rate.txt", std::ios::out);
     Lz_budget = LzBudget{};
     Lz_budget_file.open(output_folder + "/Lz_budget.txt", std::ios::out);
@@ -500,6 +520,8 @@ void CrankNicolsonModes::run(int n_steps, double r_ex_)
         cap_modes_file.open(output_folder + "/cap_modes.txt", std::ios::out);
     if (dipole_absorption)
         spins_file.open(output_folder + "/spins.txt", std::ios::out);
+    if (absorption)
+        horizon_power_file.open(output_folder + "/horizon_power.txt", std::ios::out);
     if (pruning_enabled())
     {
         active_modes_file.open(output_folder + "/active_modes.txt", std::ios::out);
