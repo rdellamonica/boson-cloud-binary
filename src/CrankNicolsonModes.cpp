@@ -494,6 +494,12 @@ void CrankNicolsonModes::step(int step_id)
         flush_diagnostics();
         save_checkpoint(step_id);
     }
+    else if (std::chrono::duration<double>(std::chrono::steady_clock::now() - last_diagnostics_flush).count()
+             >= diagnostics_flush_seconds)
+    {
+        // Rows past the last snapshot are cut back on a resume, so flushing them early is safe.
+        flush_diagnostics();
+    }
 }
 
 void CrankNicolsonModes::run(int n_steps, double r_ex_)

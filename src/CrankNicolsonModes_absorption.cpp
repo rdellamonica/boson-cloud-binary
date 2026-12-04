@@ -816,6 +816,15 @@ void CrankNicolsonModes::build_spherical_absorption()
 
 double CrankNicolsonModes::absorbed_Lz_rate(const Eigen::VectorXcd &psi) const
 {
+    // This is the L_z the (rank-one, non-Hermitian) sinks remove from the cloud, which is
+    // what closes the L_z budget, and what the orbit is credited with. It is not, sink by
+    // sink, L_z carried by the absorbed particles: per particle it is the weak value
+    // Re(<w|L_z psi> / <w|psi>). At a hole sitting on a node of its own cloud (the primary
+    // of a 2p cloud) <w|psi> is the small s-wave admixture while L_z = L_z' + x_a x p sees
+    // the 2p gradient, giving tens of units per particle. That excess is a back-action on
+    // the surviving cloud, which the binary torque resupplies (p_bin_inst), so it cancels
+    // in p_bin = p_bin_inst - Omega Lz_abs; the orbit's net L_z change is that of
+    // cloud + ionized + spins with the sign reversed.
     // d<L_z>/dt|sink = -Re <psi| L_z Gamma |psi>, Gamma = g v w^dagger, with L_z = m on each mode.
     double rate = 0.0;
     for (const SwaveSink *sink : active_sinks(psi.size()))

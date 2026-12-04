@@ -21,6 +21,7 @@
 #include <Eigen/Sparse>
 #include <Eigen/Dense>
 #include <Eigen/IterativeLinearSolvers>
+#include <chrono>
 #include <complex>
 #include <cstddef>
 #include <fstream>
@@ -137,6 +138,11 @@ public:
     /// the field is controlled separately by the constructor's @c absorption.
     bool evolve_orbit = true;
 
+    /// With evolve_orbit, include the drift of the separation from the masses the holes
+    /// accrete: at the orbital angular momentum L = M1 M2 sqrt(R / M) (the absorbed L_z is
+    /// already credited to L through p_bin), dR/R = -2 dM1/M1 - 2 dM2/M2 + dM/M.
+    bool accretion_drift = true;
+
     /// The startup ramp always takes @c Omega from 0 to @c Omega_0. When true it
     /// also ramps the companion's potential; when false the companion is
     /// present at full strength from @f$t = 0@f$.
@@ -155,8 +161,19 @@ public:
     /// @c ramp_secondary_potential; @c ramp_secondary_squared is ignored). Use it with
     /// the primary frame, where the fictitious field carries the same weight, so the
     /// initial atom needs no boost; in the COM frame the cloud sees the unbalanced
-    /// field @f$(1 - w) a_1@f$ during the ramp.
+    /// field @f$(1 - w) a_1@f$ during the ramp, unless @c com_free_fall_ramp.
     bool ramp_frequency = true;
+    /**
+     * COM frame with ramp_frequency = false: add the uniform field (1 - w) mu a1.x, a1 the
+     * companion's full pull on the primary, so that during the ramp the cloud is pulled
+     * exactly as the primary is accelerated (Omega_0^2 b, from t = 0) and stays in free fall
+     * with it. It vanishes once the ramp ends, leaving the physical COM-frame problem. Use it
+     * with the boosted initial atom (the cloud moving with the primary). With the frequency
+     * ramp instead, nothing supplies the primary's tangential acceleration b dOmega/dt: the
+     * cloud is left behind, and in the degenerate n = 2 shell that offset persists (a 2s/1s
+     * admixture the s-wave sink absorbs without k_+ suppression).
+     */
+    bool com_free_fall_ramp = false;
 
     /// Initial periods between the end of the startup ramp and the start of
     /// orbital evolution: the companion is fully on but R and the masses stay fixed.
@@ -237,6 +254,18 @@ public:
     int prune_check_every = 10;   ///< Steps between updates of the active set.
     /// Share of the outgoing flux that makes a mode relevant; 0 leaves the flux out.
     double prune_flux_tolerance = 1e-3;
+    /**
+     * Horizon relevance: change of the absorption rate, as a fraction of the total rate of
+     * all the sinks, that makes a mode relevant (0 leaves it out). A hole away from the
+     * origin (the primary in the COM frame) sits where many modes overlap, and its sink
+     * amplitude <w|psi> = sum_j a_j is a near cancellation of their contributions (a 2p
+     * cloud has a node at its hole): dropping a mode that holds a negligible share of the
+     * norm can still feed the sink with a spurious s-wave. Mode j is kept when, for some
+     * sink of strength g and amplitude A, g (|a_j|^2 + 2 |A| |a_j|) exceeds this fraction
+     * of sum_sinks g |A|^2, with a_j its own contribution (active modes) or that of the
+     * amplitude the active modes drive into it before the next check (inactive ones).
+     */
+    double prune_horizon_tolerance = 0.0;
     /// Number of modes currently evolved.
     int active_mode_count() const;
     /// Whether mode @p j is currently evolved.
@@ -665,7 +694,6 @@ private:
     void resume_active_modes_log(int start);
     bool pruning_enabled() const { return prune_tolerance > 0.0; }
     /// Norm share gained by each mode from the active ones over @p horizon, @f$d_j@f$.
-    std::vector<double> mode_drive(double horizon) const;
     /// Norm of one radial block for shares of the norm: plain on a uniform grid, weighted otherwise.
     double block_norm2(const dcomplex *u) const;
     /// Sum of block_norm2() over every mode of @p state.
@@ -732,7 +760,10 @@ private:
     /// pairs' profiles, and @c coupling_source maps each pair to its old index (or -1).
     bool couplings_stale = true;
     std::vector<int> coupling_source;
-    /// coupling1 + parity * ramp * coupling2, for the ramp @c coupling_eff_ramp.
+    /// Uniform field mu a1.x along the binary's axis (the companion's interior L = 1 term at every r),
+    /// for com_free_fall_ramp; empty when not in use.
+    std::vector<double> coupling_uniform;
+    /// coupling1 + parity * (ramp * coupling2 + (1 - ramp) * coupling_uniform), for the ramp @c coupling_eff_ramp.
     std::vector<double> coupling_eff;
     double coupling_eff_ramp = -1.0;
     /// @f$\mu (M_1 + M_2) e^{i m_* \theta}@f$ of each pair: V_p(r) = pair_phase[p] * coupling_eff(r).
@@ -830,6 +861,12 @@ private:
      * The strengths are signed; a negative one is a superradiant channel.
      */
     SwaveSink dipole_sinks[4];
+    /// With @p sinks and @p sink_drive, also each mode's driven amplitude projected on every sink,
+    /// sink_drive[j][c] = w_c^dagger (min(horizon, 1/dE) V psi)_j (sinks built on every mode).
+    std::vector<double> mode_drive(double horizon, const std::vector<SwaveSink> *sinks = nullptr,
+                                   std::vector<std::vector<dcomplex>> *sink_drive = nullptr) const;
+    /// The sinks as they would be with every mode evolved (for the horizon relevance).
+    std::vector<SwaveSink> unrestricted_sinks();
     /**
      * Reference weights of one body's dipolar kernels, for the body on the +x
      * axis moving along +y: @f$w_{LM;1m}(r; 0)@f$ on the shell
@@ -909,6 +946,11 @@ private:
     void save_run_info();
     /// Flush every diagnostic stream.
     void flush_diagnostics();
+    /// Wall-clock interval between diagnostic flushes, on top of the flush at every
+    /// snapshot, so a live dashboard keeps updating when snapshots are far apart.
+    static constexpr double diagnostics_flush_seconds = 10.0;
+    /// Time of the last diagnostic flush.
+    std::chrono::steady_clock::time_point last_diagnostics_flush = std::chrono::steady_clock::now();
 
     /// @name Restart support
     /// @{

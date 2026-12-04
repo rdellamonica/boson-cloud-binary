@@ -247,6 +247,20 @@ void CrankNicolsonModes::refresh_couplings()
         coupling2.swap(next2);
         couplings_stale = false;
         coupling_eff.clear();
+        coupling_uniform.clear();
+        if (com_free_fall_ramp && !ramp_frequency && !primary_frame && !isolated_black_hole && R2 > 0.0)
+        {
+            // mu a1.x with a1 = q M1 / R^2 = (q/(1+q)) / R2^2 (M = 1 + q, R2 = R/(1+q)): the
+            // companion's interior L = 1 profile q/(1+q) r/R2^2, extended to every r.
+            coupling_uniform.assign(size, 0.0);
+            const double a = q / (1.0 + q) / (R2 * R2);
+#pragma omp parallel for schedule(static) if (n_modes >= 8)
+            for (std::size_t p = 0; p < mode_pairs.size(); ++p)
+                for (const auto &term : mode_pairs[p].terms)
+                    if (term.l_star == 1)
+                        for (int i = 1; i < Nr - 1; ++i)
+                            coupling_uniform[p * inner + i - 1] += term.weight * a * r[i];
+        }
     }
 
     // The companion potential follows the startup ramp unless only the
@@ -258,9 +272,16 @@ void CrankNicolsonModes::refresh_couplings()
 #pragma omp parallel for schedule(static) if (n_modes >= 8)
         for (std::size_t p = 0; p < mode_pairs.size(); ++p)
         {
-            const double weight = (mode_pairs[p].m_star % 2 == 0 ? 1.0 : -1.0) * potential_ramp_factor;
+            const double parity = mode_pairs[p].m_star % 2 == 0 ? 1.0 : -1.0;
+            const double weight = parity * potential_ramp_factor;
             for (std::size_t n = p * inner; n < (p + 1) * inner; ++n)
                 coupling_eff[n] = coupling1[n] + weight * coupling2[n];
+            if (!coupling_uniform.empty() && potential_ramp_factor < 1.0)
+            {
+                const double rest = parity * (1.0 - potential_ramp_factor);
+                for (std::size_t n = p * inner; n < (p + 1) * inner; ++n)
+                    coupling_eff[n] += rest * coupling_uniform[n];
+            }
         }
     }
 }

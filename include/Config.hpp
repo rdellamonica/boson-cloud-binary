@@ -47,6 +47,7 @@ struct Config
     bool ramp_secondary_squared = true;
     /// false: orbit at Omega_0 from t = 0, the ramp switches on the companion's potential only (smootherstep).
     bool ramp_frequency = true;
+    bool com_free_fall_ramp = false; ///< COM frame, ramp_frequency = false: add (1 - w) mu a1.x during the ramp.
     /// false removes the companion: the primary stays at rest at its initial position and
     /// only its own potential and horizon act on the cloud (default true).
     bool secondary_potential = true;
@@ -61,6 +62,7 @@ struct Config
     /// horizon growth and decay rates do not depend on dt (default true).
     bool energy_reference = true;
     bool swave_boost = true;            ///< Boost each moving hole's s-wave kernel to its rest frame (default true).
+    bool accretion_drift = true;        ///< With evolve_orbit, the separation follows the accreted masses (default true).
     bool dipole_absorption = false;     ///< Add the dipolar (l = 1) horizon channels to the absorbers (default false).
     int l_max;                          ///< Largest retained multipole (default 5).
     int num_steps;                      ///< Number of time samples; 0 uses num_periods.
@@ -141,6 +143,8 @@ struct Config
     int prune_check_every = 10;   ///< Steps between updates of the active set (default 10).
     /// Share of the outgoing flux that makes a mode relevant (default 1e-3; 0 ignores the flux).
     double prune_flux_tolerance = 1e-3;
+    /// Change of the total absorption rate that makes a mode relevant at the holes (default 0: off).
+    double prune_horizon_tolerance = 0.0;
     /// @}
 };
 
@@ -183,6 +187,7 @@ inline Config load_config(const std::string &filename)
     c.ramp_secondary_potential = tbl["simulation"]["ramp_secondary_potential"].value_or(true);
     c.ramp_secondary_squared = tbl["simulation"]["ramp_secondary_squared"].value_or(true);
     c.ramp_frequency = tbl["simulation"]["ramp_frequency"].value_or(true);
+    c.com_free_fall_ramp = tbl["simulation"]["com_free_fall_ramp"].value_or(false);
     if (!c.ramp_frequency && !c.ramp_secondary_potential)
         throw std::invalid_argument("simulation.ramp_frequency = false needs ramp_secondary_potential = true "
                                     "(otherwise nothing is ramped)");
@@ -221,6 +226,7 @@ inline Config load_config(const std::string &filename)
         throw std::invalid_argument("binary.frame must be \"com\" or \"primary\"");
     c.dipole_absorption = tbl["simulation"]["dipole_absorption"].value_or(false);
     c.swave_boost = tbl["simulation"]["swave_boost"].value_or(true);
+    c.accretion_drift = tbl["simulation"]["accretion_drift"].value_or(true);
     c.energy_reference = tbl["simulation"]["energy_reference"].value_or(true);
     if (c.dipole_absorption && !c.absorption)
         throw std::invalid_argument("simulation.dipole_absorption needs simulation.absorption = true");
@@ -323,6 +329,9 @@ inline Config load_config(const std::string &filename)
         c.prune_tolerance = tbl["pruning"]["tolerance"].value_or(1e-8);
         c.prune_check_every = tbl["pruning"]["check_every"].value_or(10);
         c.prune_flux_tolerance = tbl["pruning"]["flux_tolerance"].value_or(1e-3);
+        c.prune_horizon_tolerance = tbl["pruning"]["horizon_tolerance"].value_or(0.0);
+        if (!(c.prune_horizon_tolerance >= 0.0))
+            throw std::invalid_argument("pruning.horizon_tolerance must be >= 0");
         if (!(c.prune_tolerance > 0.0 && c.prune_tolerance < 1.0))
             throw std::invalid_argument("pruning.tolerance must lie in (0, 1)");
         if (c.prune_check_every < 1)

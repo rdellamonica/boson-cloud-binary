@@ -39,7 +39,23 @@ int CrankNicolsonModes::active_mode_count() const
     return static_cast<int>(std::count(active_modes.begin(), active_modes.end(), 1));
 }
 
-std::vector<double> CrankNicolsonModes::mode_drive(double horizon) const
+std::vector<CrankNicolsonModes::SwaveSink> CrankNicolsonModes::unrestricted_sinks()
+{
+    // The sinks are the Galerkin restriction to the active modes: rebuild them on every
+    // mode, keep a copy, and rebuild them on the active set.
+    const std::vector<char> active = active_modes;
+    std::fill(active_modes.begin(), active_modes.end(), 1);
+    build_spherical_absorption();
+    std::vector<SwaveSink> full;
+    for (const SwaveSink *sink : active_sinks(psi.size()))
+        full.push_back(*sink);
+    active_modes = active;
+    build_spherical_absorption();
+    return full;
+}
+
+std::vector<double> CrankNicolsonModes::mode_drive(double horizon, const std::vector<SwaveSink> *sinks,
+                                                   std::vector<std::vector<dcomplex>> *sink_drive) const
 {
     // The amplitude each mode j receives from the active modes k != j over the
     // horizon, sum_k V_jk psi_k * min(horizon, 1/dE_jk), with the potential of
@@ -57,6 +73,9 @@ std::vector<double> CrankNicolsonModes::mode_drive(double horizon) const
 
     const double norm = state_norm2(psi);
     std::vector<double> drive(n_modes, 0.0);
+    const std::size_t n_sinks = sinks && sink_drive ? sinks->size() : 0;
+    if (sink_drive)
+        sink_drive->assign(n_modes, std::vector<dcomplex>(n_sinks, 0.0));
     if (norm == 0.0)
         return drive;
     // The cloud's own potential couples the modes as well (sg_phi holds that of psi).
@@ -100,6 +119,13 @@ std::vector<double> CrankNicolsonModes::mode_drive(double horizon) const
             }
         }
         drive[j] = block_norm2(Vpsi.data()) / norm;
+        if (sink_drive)
+            for (std::size_t c = 0; c < n_sinks; ++c)
+            {
+                const SwaveSink &sink = (*sinks)[c];
+                const Eigen::Index offset = static_cast<Eigen::Index>(j) * Nr + sink.first;
+                (*sink_drive)[j][c] = sink.left().segment(offset, sink.count).dot(Vpsi.segment(sink.first, sink.count));
+            }
     }
     return drive;
 }
@@ -354,7 +380,42 @@ bool CrankNicolsonModes::update_active_modes(double horizon, bool from_scratch)
     // The cloud's potential of the current state, for its share of the drive.
     if (sg.enabled && sg_tables_ready)
         sg_compute_potential(psi);
-    const std::vector<double> drive = mode_drive(horizon);
+    // Horizon relevance (prune_horizon_tolerance): each mode's contribution to every sink's
+    // amplitude, its own (active) or the driven one (inactive).
+    const bool use_horizon = prune_horizon_tolerance > 0.0 && sink_active;
+    const double horizon_time = horizon;
+    std::vector<std::vector<dcomplex>> sink_drive;
+    const std::vector<SwaveSink> sinks = use_horizon ? unrestricted_sinks() : std::vector<SwaveSink>();
+    const std::vector<double> drive = mode_drive(horizon_time, use_horizon ? &sinks : nullptr,
+                                                 use_horizon ? &sink_drive : nullptr);
+    std::vector<double> horizon_relevance(n_modes, 0.0);
+    if (use_horizon)
+    {
+        const std::size_t ns = sinks.size();
+        std::vector<std::vector<dcomplex>> part(n_modes, std::vector<dcomplex>(ns, 0.0));
+        std::vector<dcomplex> A(ns, 0.0);
+        for (int j = 0; j < n_modes; ++j)
+            for (std::size_t c = 0; c < ns; ++c)
+            {
+                const SwaveSink &sink = sinks[c];
+                const Eigen::Index offset = static_cast<Eigen::Index>(j) * Nr + sink.first;
+                part[j][c] = active_modes[j] ? sink.left().segment(offset, sink.count).dot(psi.segment(offset, sink.count))
+                                             : sink_drive[j][c];
+                if (active_modes[j])
+                    A[c] += part[j][c];
+            }
+        double total = 0.0;
+        for (std::size_t c = 0; c < ns; ++c)
+            total += std::abs(sinks[c].strength) * std::norm(A[c]);
+        if (total > 0.0)
+            for (int j = 0; j < n_modes; ++j)
+                for (std::size_t c = 0; c < ns; ++c)
+                {
+                    const double a = std::abs(part[j][c]);
+                    const double change = std::abs(sinks[c].strength) * (a * a + 2.0 * std::abs(A[c]) * a);
+                    horizon_relevance[j] = std::max(horizon_relevance[j], change / total);
+                }
+    }
     std::vector<double> flux_share(n_modes, 0.0);
     if (flux_tol > 0.0)
     {
@@ -380,10 +441,11 @@ bool CrankNicolsonModes::update_active_modes(double horizon, bool from_scratch)
     {
         const double relevance = std::max(block_norm2(psi.data() + j * Nr) / norm, drive[j]);
         const double flux_relevance = flux_tol > 0.0 ? flux_share[j] / flux_tol : 0.0;
-        if (!active_modes[j] && (relevance > prune_tolerance || flux_relevance > 1.0))
+        const double horizon_rel = use_horizon ? horizon_relevance[j] / prune_horizon_tolerance : 0.0;
+        if (!active_modes[j] && (relevance > prune_tolerance || flux_relevance > 1.0 || horizon_rel > 1.0))
             active_modes[j] = 1;
         else if (active_modes[j] && relevance < switch_off_fraction * prune_tolerance &&
-                 flux_relevance < switch_off_fraction)
+                 flux_relevance < switch_off_fraction && horizon_rel < switch_off_fraction)
             active_modes[j] = 0;
     }
 

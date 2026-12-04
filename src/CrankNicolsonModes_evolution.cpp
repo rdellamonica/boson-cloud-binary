@@ -59,9 +59,18 @@ void CrankNicolsonModes::update_time_dependent_increment(double orbit_dt)
     const double dR_dt_gw = dR_dt_GW(R, M1, M2);
     const double dR_dt_cloud = -2.0 * R * R * p_bin / (M1 * M2);
 
-    // Accretion changes the masses below; its direct drift of the separation,
-    // R * (Mdot1 / M1 + Mdot2 / M2), is not included.
-    const double dR_dt = (dR_dt_gw + dR_dt_cloud) * ramp;
+    // Accretion. p_bin already credits the orbit with the L_z of what the sinks take
+    // (p_bin = p_bin_inst - Omega_z Lz_abs, i.e. dE = Omega dL at fixed masses, so
+    // dR/R = 2 dL/L). With the masses growing at L = M1 M2 sqrt(R / M), the rest is
+    //   dR/R = -2 dM1/M1 - 2 dM2/M2 + dM/M.
+    // (Matter taken at the hole's own velocity then gives dR/R = -dM/M.) Without this
+    // term a hole that eats its cloud keeps its separation while its mass grows.
+    const double Mtot = M1 + M2;
+    const double dR_dt_mass =
+        accretion_drift && M2 > 0.0
+            ? R * (-2.0 * Mdot1 / M1 - 2.0 * Mdot2 / M2 + (Mdot1 + Mdot2) / Mtot)
+            : 0.0;
+    const double dR_dt = (dR_dt_gw + dR_dt_cloud + dR_dt_mass) * ramp;
 
     if (evolve_orbit)
     {

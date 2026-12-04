@@ -138,4 +138,5 @@ void CrankNicolsonModes::flush_diagnostics()
                          &d_V_bin_dt_file, &M_1_file, &q_file, &mass_budget_file, &Lz_abs_file, &spins_file, &Lz_budget_file, &cap_modes_file, &self_gravity_file, &levels_file, &auger_probe_file, &absorbed_channels_file, &momentum_file, &horizon_power_file})
         if (stream->is_open())
             stream->flush();
+    last_diagnostics_flush = std::chrono::steady_clock::now();
 }

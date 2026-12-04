@@ -232,6 +232,7 @@ Every key is optional; the defaults are in [`include/Config.hpp`](include/Config
 | | `orbit_delay_periods` | With `evolve_orbit`, initial periods after the startup ramp during which the companion is fully on but the orbit and masses stay fixed (default 0) |
 | | `orbit_ramp_periods` | With `evolve_orbit`, initial periods over which the back-reaction on the separation is switched on once that hold ends (default 1; 0 switches it on at once) |
 | | `evolve_orbit` | Evolve the separation and masses (default `false`) |
+| | `accretion_drift` | With `evolve_orbit`, the separation also follows the accreted masses at fixed orbital angular momentum, `dR/R = -2 dM1/M1 - 2 dM2/M2 + dM/M` (the absorbed `L_z` itself is credited through `p_bin`; matter taken at the hole's velocity gives `dR/R = -dM/M`). `false` restores the old behaviour, where the masses grow at fixed `R` (default `true`) |
 | | `steps_per_period` | Post-ramp timestep `dt = P / steps_per_period` with orbital evolution (default 50) |
 | | `power_average_orbits` | Orbits in the rolling average of the binary power (default 2) |
 | | `power_average_window` | Shape of that window in the orbital phase: `"boxcar"` (default) or `"hann"`. A boxcar of N orbits cancels only frequencies k/N per orbit and passes about sinc(f N) of anything else, so a cloud ringing at a non-harmonic frequency makes the separation wiggle. `"hann"` tapers both ends of the window (sin^2) and passes |sinc(x)/(1 - x^2)|, x = f N, instead: for a beat at 1.15 per orbit that is 2.6% at N = 2 and 0.33% at N = 4, against 12.6% for the 1-orbit boxcar, with the same centre and lag; use N >= 2 with it, since a 1-orbit Hann window does not cancel the orbital frequency itself. Not stored in checkpoints: a resumed run uses the configured shape |
@@ -349,7 +350,7 @@ further `P0` (none by default), after which the orbital back-reaction is switche
 on over `orbit_ramp_periods` `P0` (one by default). With
 `evolve_orbit = true`, the separation evolves from the end of that hold under
 gravitational-wave emission and the phase-averaged cloud power, the masses grow
-by accretion, and the timestep follows the orbital period.
+by accretion (which also moves the separation, `accretion_drift`), and the timestep follows the orbital period.
 
 **Absorption.** Each black hole has a spherical compact kernel `K_a` of radius
 `epsilon_smear * M_a` centred on the hole, normalised to unit volume on the grid.

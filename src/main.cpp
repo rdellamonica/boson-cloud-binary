@@ -112,6 +112,7 @@ int main(int argc, char **argv)
     solver.evolve_orbit = cfg.evolve_orbit;
     solver.dipole_absorption = cfg.dipole_absorption;
     solver.swave_boost = cfg.swave_boost;
+    solver.accretion_drift = cfg.accretion_drift;
     // The hydrogenic level of the initial state, alpha = mu M1 with M1 = 1.
     solver.reference_energy = cfg.energy_reference ? -0.5 * cfg.mu * cfg.mu * cfg.mu / (cfg.n * cfg.n) : 0.0;
     solver.chi1 = cfg.spin_1;
@@ -123,6 +124,7 @@ int main(int argc, char **argv)
     solver.cloud_m = cfg.m;
     solver.ramp_secondary_squared = cfg.ramp_secondary_squared;
     solver.ramp_frequency = cfg.ramp_frequency;
+    solver.com_free_fall_ramp = cfg.com_free_fall_ramp;
     solver.orbit_delay_periods = cfg.orbit_delay_periods;
     solver.orbit_ramp_periods = cfg.orbit_ramp_periods;
     solver.steps_per_period = cfg.steps_per_period;
@@ -137,7 +139,12 @@ int main(int argc, char **argv)
                                                     : "frequency and companion potential (both s)")
                                                : "frequency only (companion potential at full strength)")
               << "\n";
-    if (cfg.secondary_potential && !cfg.ramp_frequency && cfg.ramp_periods > 0.0 && cfg.frame != "primary")
+    if (cfg.secondary_potential && !cfg.ramp_frequency && cfg.ramp_periods > 0.0 && cfg.frame != "primary" &&
+        cfg.com_free_fall_ramp)
+        std::cout << "COM free-fall ramp: the uniform field (1 - w) mu a1.x keeps the cloud falling with the primary "
+                     "during the ramp; start from the boosted atom (the cloud moving with the primary).\n";
+    if (cfg.secondary_potential && !cfg.ramp_frequency && cfg.ramp_periods > 0.0 && cfg.frame != "primary" &&
+        !cfg.com_free_fall_ramp)
         std::cout << "Warning: ramp_frequency = false in the COM frame: the primary moves at full speed from t = 0 "
                      "(the initial atom is not boosted) and the cloud feels the unbalanced uniform field (1 - w) a1 "
                      "during the ramp. Use [binary] frame = \"primary\".\n";
@@ -156,8 +163,9 @@ int main(int argc, char **argv)
         solver.prune_tolerance = cfg.prune_tolerance;
         solver.prune_check_every = cfg.prune_check_every;
         solver.prune_flux_tolerance = cfg.prune_flux_tolerance;
+        solver.prune_horizon_tolerance = cfg.prune_horizon_tolerance;
         std::cout << "Mode pruning: tolerance " << cfg.prune_tolerance << ", flux tolerance "
-                  << cfg.prune_flux_tolerance << ", active set checked every " << cfg.prune_check_every
+                  << cfg.prune_flux_tolerance << ", horizon tolerance " << cfg.prune_horizon_tolerance << ", active set checked every " << cfg.prune_check_every
                   << " steps\n";
     }
 
